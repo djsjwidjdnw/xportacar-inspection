@@ -167,7 +167,10 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
   // Refresh drafts every time the dashboard regains focus — the wizard
   // writes the autosave key on every keystroke, so coming back here
   // should always show the freshest state.
-  useFocusEffect(useCallback(() => { void loadDrafts(); }, [loadDrafts]));
+  // Reload drafts AND vehicles whenever the dashboard is shown again (e.g. back
+  // from the wizard): a just-submitted inspection used to appear only after a
+  // manual pull-to-refresh, although the success message points here.
+  useFocusEffect(useCallback(() => { void loadDrafts(); void load(); }, [loadDrafts, load]));
 
   // Drafts + changes-requested sections only appear when they have content.
   const sections: Section[] = [

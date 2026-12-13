@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
-  StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, Platform, Pressable, ScrollView,
+  StyleSheet, Text, TextInput, View, Modal,
 } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -28,6 +28,13 @@ import { decodeVin, isValidVin, type DecodedVin, type FuelType, type Transmissio
 import { base64ToBytes } from "../lib/bytes";
 import { DOCS_BUCKET, docUrlFor } from "../lib/vehicleDocs";
 import { StoredImage } from "../components/StoredImage";
+import { KeyboardAvoider, useKeyboardOpen } from "../components/KeyboardAwareScroll";
+
+// Next on the keyboard: focus the first of these fields that is on screen
+// (some only exist in some states, e.g. the free-text "other" fields).
+function focusFirst(...refs: { current: TextInput | null }[]) {
+  for (const r of refs) { if (r.current) { r.current.focus(); return; } }
+}
 
 type TFunc = (key: string, values?: Record<string, string | number>) => string;
 
@@ -61,6 +68,31 @@ export interface AutosavePayload {
   transmission?: string; fuelType?: string; marketSpec?: string;
   // Per-panel paint-thickness readings (optional so older drafts still parse).
   paintReadings?: Record<string, { microns: string; photoUrl: string | null; notes: string }>;
+  // Uploaded media — remote URLs only (a photo still uploading when the app
+  // was killed has to be retaken). Optional so older drafts still parse.
+  photos?: Record<string, string>;
+  otherPhotos?: string[];
+  docs?: Record<string, string>;
+  damages?: Record<string, { level: string; description: string; photoUrl?: string }>;
+  paintThickness?: string;
+}
+
+const isRemote = (u: string | null | undefined): u is string => !!u && /^https?:\/\//.test(u);
+
+// Remove stored files by their URLs (public vehicle-photos or private
+// vehicle-documents). Best effort: a failure only leaves an unused file.
+async function removeStoredFiles(urls: Iterable<string>) {
+  const byBucket = new Map<string, string[]>();
+  for (const u of urls) {
+    const m = u.match(/\/storage\/v1\/object\/(?:public|authenticated)\/(vehicle-photos|vehicle-documents)\/([^?]+)/);
+    if (!m) continue;
+    const list = byBucket.get(m[1]) ?? [];
+    list.push(decodeURIComponent(m[2]));
+    byBucket.set(m[1], list);
+  }
+  for (const [bucket, paths] of byBucket) {
+    await supabase.storage.from(bucket).remove(paths).catch(() => {});
+  }
 }
 
 export { autosaveKeyFor as inspectionAutosaveKeyFor, AUTOSAVE_KEY_PREFIX as INSPECTION_AUTOSAVE_PREFIX };
@@ -187,7 +219,7 @@ const PHOTO_SECTIONS: PhotoSection[] = [
     ],
   },
   {
-    key: "interior", tkey: "photos.section.interior", category: "interior", icon: "checkmark-circle",
+    key: "interior", tkey: "photos.section.interior", category: "interior", icon: "grid-outline",
     slots: [
       { key: "int_driver_seat",     label: "Driver seat",                 tkey: "photos.slot.int_driver_seat" },
       { key: "int_passenger_seat",  label: "Passenger front seat",        tkey: "photos.slot.int_passenger_seat" },
@@ -202,7 +234,7 @@ const PHOTO_SECTIONS: PhotoSection[] = [
     ],
   },
   {
-    key: "engine", tkey: "photos.section.engine", category: "engine", icon: "pricetag-outline",
+    key: "engine", tkey: "photos.section.engine", category: "engine", icon: "cog-outline",
     slots: [
       { key: "eng_bay",        label: "Engine bay (full)",        tkey: "photos.slot.eng_bay" },
       { key: "eng_block",      label: "Engine block close-up",    tkey: "photos.slot.eng_block" },
@@ -210,7 +242,7 @@ const PHOTO_SECTIONS: PhotoSection[] = [
     ],
   },
   {
-    key: "undercarriage", tkey: "photos.section.undercarriage", category: "undercarriage", icon: "warning-outline",
+    key: "undercarriage", tkey: "photos.section.undercarriage", category: "undercarriage", icon: "layers-outline",
     slots: [
       { key: "und_front",  label: "Front undercarriage",          tkey: "photos.slot.und_front" },
       { key: "und_rear",   label: "Rear undercarriage (exhaust)", tkey: "photos.slot.und_rear" },
@@ -340,6 +372,7 @@ export function InspectionWizardScreen({
   navigation: { goBack: () => void; navigate: (s: string) => void; setOptions: (o: Record<string, unknown>) => void };
 }) {
   const { user } = useAuth();
+  const keyboardOpen = useKeyboardOpen();
   const { t } = useTranslation();
   const initialViewMode = !!route.params?.viewMode;
   const [viewMode, setViewMode] = useState(initialViewMode);
@@ -351,6 +384,10 @@ export function InspectionWizardScreen({
 
   // Step state
   const [step, setStep] = useState(1);
+  // Every step starts at its top (the scroll position used to carry over, so
+  // Photos opened halfway down the list after the long Details step).
+  const stepScrollRef = useRef<ScrollView>(null);
+  useEffect(() => { stepScrollRef.current?.scrollTo({ y: 0, animated: false }); }, [step]);
 
   // Vehicle (existing or new draft)
   const [vehicle, setVehicle] = useState<Partial<VehicleRow> & { id?: string }>({});
@@ -490,6 +527,12 @@ export function InspectionWizardScreen({
   // Submission
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(!!incomingId);
+  // True once an edited vehicle's damage rows were read, so a re-submit may
+  // replace them (never wipe them after a failed read).
+  const damagesLoadedRef = useRef(false);
+  // Uploads replaced by a retake in this session; deleted after a successful
+  // submit (unless a saved row still points at one).
+  const replacedRef = useRef<Set<string>>(new Set());
 
   // ---- Load existing vehicle ----------------------------------------
   useEffect(() => {
@@ -559,6 +602,38 @@ export function InspectionWizardScreen({
         }
         setPaintReadings(pr);
       }
+      // Photos, documents and damages of a submitted inspection, back into
+      // their slots (photo rows carry the slot's canonical caption + category).
+      const { data: photoRows, error: photoErr } = await supabase
+        .from("vehicle_photos").select("url, category, caption, sort_order").eq("vehicle_id", incomingId).order("sort_order");
+      if (!photoErr && photoRows?.length) {
+        const slotBy = new Map(ALL_PHOTO_SLOTS.map((s) => [`${s.category}|${s.label}`, s.key]));
+        const docBy = new Map(DOC_SLOTS.map((s) => [s.label as string, s.key as string]));
+        const ph: Record<string, CapturedPhoto> = {};
+        const dc: Record<string, string> = {};
+        const ot: CapturedPhoto[] = [];
+        let pt: CapturedPhoto | null = null;
+        for (const r of photoRows as Array<{ url: string; category: string; caption: string | null }>) {
+          const cap = r.caption ?? "";
+          if (r.category === "paint_thickness") { pt = { local: r.url, remote: r.url }; continue; }
+          const slot = slotBy.get(`${r.category}|${cap}`);
+          if (slot && !ph[slot]) { ph[slot] = { local: r.url, remote: r.url }; continue; }
+          const doc = r.category === "documents" ? docBy.get(cap) : undefined;
+          if (doc && !dc[doc]) { dc[doc] = r.url; continue; }
+          ot.push({ local: r.url, remote: r.url });
+        }
+        setPhotos(ph); setDocs(dc); setOtherPhotos(ot.slice(0, MAX_OTHER_PHOTOS)); setPaintThickness(pt);
+      }
+      const { data: dmgRows, error: dmgErr } = await supabase
+        .from("vehicle_damages").select("location, description, severity, photo_url").eq("vehicle_id", incomingId);
+      if (!dmgErr) {
+        damagesLoadedRef.current = true;
+        if (dmgRows?.length) {
+          setDamages(Object.fromEntries((dmgRows as Array<{ location: string; description: string | null; severity: string; photo_url: string | null }>)
+            .filter((d) => (DAMAGE_LEVELS as readonly string[]).includes(d.severity))
+            .map((d) => [d.location, { level: d.severity as DamageLevel, description: d.description ?? "", photoUrl: d.photo_url ?? undefined }])));
+        }
+      }
       setLoading(false);
     })();
   }, [incomingId]);
@@ -595,6 +670,17 @@ export function InspectionWizardScreen({
         setMakeOther(!!data.make && !isKnownMake(data.make));
         setModelOther(!!data.model && !isKnownModel(data.make, data.model));
         if (data.paintReadings) setPaintReadings(data.paintReadings);
+        // Media the draft had already uploaded (thumbnails load from the stored
+        // URL; private document URLs are signed by StoredImage).
+        if (data.photos) setPhotos(Object.fromEntries(Object.entries(data.photos).filter(([, u]) => isRemote(u)).map(([k, u]) => [k, { local: u, remote: u }])));
+        if (data.otherPhotos) setOtherPhotos(data.otherPhotos.filter(isRemote).map((u) => ({ local: u, remote: u })));
+        if (data.docs) setDocs(Object.fromEntries(Object.entries(data.docs).filter(([, u]) => isRemote(u))));
+        if (data.damages) {
+          setDamages(Object.fromEntries(Object.entries(data.damages)
+            .filter(([, d]) => (DAMAGE_LEVELS as readonly string[]).includes(d.level))
+            .map(([k, d]) => [k, { level: d.level as DamageLevel, description: d.description ?? "", photoUrl: isRemote(d.photoUrl) ? d.photoUrl : undefined }])));
+        }
+        if (isRemote(data.paintThickness)) setPaintThickness({ local: data.paintThickness, remote: data.paintThickness });
         // Don't re-decode a VIN we already auto-saved past.
         if (data.vin) lastDecodedVinRef.current = data.vin.trim().toUpperCase();
         // Protect drafted values from a later VIN re-decode (fills blanks only).
@@ -630,7 +716,16 @@ export function InspectionWizardScreen({
       transmission: transmission || undefined,
       fuelType: fuelType || undefined,
       marketSpec: marketSpec || undefined,
-      paintReadings: Object.keys(paintReadings).length ? paintReadings : undefined,
+      paintReadings: Object.keys(paintReadings).length
+        ? Object.fromEntries(Object.entries(paintReadings).map(([k, r]) => [k, { ...r, photoUrl: isRemote(r.photoUrl) ? r.photoUrl : null }]))
+        : undefined,
+      photos: Object.fromEntries(Object.entries(photos).filter(([, ph]) => isRemote(ph.remote)).map(([k, ph]) => [k, ph.remote as string])),
+      otherPhotos: otherPhotos.map((ph) => ph.remote).filter(isRemote),
+      docs: Object.fromEntries(Object.entries(docs).filter(([, u]) => isRemote(u))),
+      damages: Object.keys(damages).length
+        ? Object.fromEntries(Object.entries(damages).map(([k, d]) => [k, { level: d.level, description: d.description, photoUrl: isRemote(d.photoUrl) ? d.photoUrl : undefined }]))
+        : undefined,
+      paintThickness: isRemote(paintThickness?.remote) ? paintThickness?.remote ?? undefined : undefined,
     };
     void AsyncStorage.setItem(autosaveKey, JSON.stringify(payload)).catch(() => {});
   }, [
@@ -638,13 +733,28 @@ export function InspectionWizardScreen({
     vin, make, model, trim, year, mileage, color, city,
     sellerName, sellerPhone, startingPrice, reservePrice,
     notes, bodyType, engine, drivetrain, transmission, fuelType, marketSpec,
-    paintReadings,
+    paintReadings, photos, otherPhotos, docs, damages, paintThickness,
   ]);
 
   // Market spec "Other" → free-text mode (set explicitly on load / restore).
   const [marketOther, setMarketOther] = useState(false);
   // Body type "Other" → free-text mode (set explicitly on load / restore).
   const [bodyTypeOther, setBodyTypeOther] = useState(false);
+  const makeFieldRef = useRef<TextInput>(null);
+  const yearFieldRef = useRef<TextInput>(null);
+  const modelFieldRef = useRef<TextInput>(null);
+  const trimFieldRef = useRef<TextInput>(null);
+  const mileageFieldRef = useRef<TextInput>(null);
+  const colorFieldRef = useRef<TextInput>(null);
+  const bodyTypeFieldRef = useRef<TextInput>(null);
+  const engineFieldRef = useRef<TextInput>(null);
+  const drivetrainFieldRef = useRef<TextInput>(null);
+  const marketSpecFieldRef = useRef<TextInput>(null);
+  const cityFieldRef = useRef<TextInput>(null);
+  const sellerNameFieldRef = useRef<TextInput>(null);
+  const sellerPhoneFieldRef = useRef<TextInput>(null);
+  const startingPriceFieldRef = useRef<TextInput>(null);
+  const reservePriceFieldRef = useRef<TextInput>(null);
 
   // ---- VIN decoder (auto.dev) ---------------------------------------
   // Mark a field as manually edited so a later VIN decode won't clobber it,
@@ -877,7 +987,7 @@ export function InspectionWizardScreen({
         return;
       }
       const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ["images"],
         quality: 0.7,
         allowsEditing: false,
       });
@@ -885,6 +995,13 @@ export function InspectionWizardScreen({
       asset = result.assets[0];
     }
     const localUri = asset.uri;
+    const previous =
+      kind === "photo" ? photos[slotKey]?.remote
+      : kind === "paint" ? paintThickness?.remote
+      : kind === "paint_reading" ? paintReadings[slotKey.replace(/^paint_/, "")]?.photoUrl
+      : kind === "document" ? docs[slotKey]
+      : kind === "damage" ? damages[slotKey]?.photoUrl
+      : null;
 
     // STEP 1 — push the local URI into state immediately so the slot shows
     // the captured thumbnail before the upload completes (or even if it
@@ -920,6 +1037,7 @@ export function InspectionWizardScreen({
         : kind === "other"  ? "other"
         : "photos";
       const url = await uploadOne(slotKey, asset, prefix, isDocumentSlot(slotKey, kind));
+      if (isRemote(previous) && previous !== url) replacedRef.current.add(previous);
       if (kind === "photo") {
         setPhotos((p) => ({ ...p, [slotKey]: { local: localUri, remote: url } }));
       } else if (kind === "paint") {
@@ -1124,8 +1242,29 @@ export function InspectionWizardScreen({
           }]
         : [];
 
-      if (photoRows.length + docRows.length + otherRows.length + paintRows.length > 0) {
-        const { error } = await supabase.from("vehicle_photos").insert([...photoRows, ...docRows, ...otherRows, ...paintRows]);
+      // Editing a submitted inspection: keep the rows whose file is unchanged,
+      // drop the ones that were replaced, add only the new ones (it used to add
+      // every photo again, so a re-submit doubled the gallery).
+      let mediaRows = [...photoRows, ...docRows, ...otherRows, ...paintRows];
+      if (vehicle.id) {
+        const { data: existing, error: exErr } = await supabase
+          .from("vehicle_photos").select("id, url").eq("vehicle_id", vehicleId);
+        if (exErr) throw exErr;
+        const keep = new Set(mediaRows.map((r) => r.url));
+        const stale = (existing ?? []).filter((r) => !keep.has((r as { url: string }).url)).map((r) => (r as { id: string }).id);
+        if (stale.length) {
+          const { error: delErr } = await supabase.from("vehicle_photos").delete().in("id", stale);
+          if (delErr) throw delErr;
+          for (const r of existing ?? []) {
+            const row = r as { id: string; url: string };
+            if (stale.includes(row.id)) replacedRef.current.add(row.url);
+          }
+        }
+        const have = new Set((existing ?? []).map((r) => (r as { url: string }).url));
+        mediaRows = mediaRows.filter((r) => !have.has(r.url));
+      }
+      if (mediaRows.length > 0) {
+        const { error } = await supabase.from("vehicle_photos").insert(mediaRows);
         if (error) { if (__DEV__) console.error("[submit] vehicle_photos INSERT error:", JSON.stringify(error)); throw error; }
       }
 
@@ -1141,6 +1280,12 @@ export function InspectionWizardScreen({
           // URI would be unreadable by the buyer/web condition report.
           photo_url: d.photoUrl && /^https?:\/\//.test(d.photoUrl) ? d.photoUrl : null,
         }));
+      // Same for damages: an edited inspection's rows are replaced, not added
+      // to — but only when they were read on open (never wiped blindly).
+      if (vehicle.id && damagesLoadedRef.current) {
+        const { error: delErr } = await supabase.from("vehicle_damages").delete().eq("vehicle_id", vehicleId);
+        if (delErr) throw delErr;
+      }
       if (damageRows.length > 0) {
         const { error } = await supabase.from("vehicle_damages").insert(damageRows);
         if (error) { if (__DEV__) console.error("[submit] vehicle_damages INSERT error:", JSON.stringify(error)); throw error; }
@@ -1171,6 +1316,14 @@ export function InspectionWizardScreen({
       // Submission succeeded — clear the drafts so the dashboard list updates.
       void AsyncStorage.removeItem(autosaveKey).catch(() => {});
       void AsyncStorage.removeItem(AUTOSAVE_KEY_NEW).catch(() => {});
+      const stillUsed = new Set<string>([
+        ...photoRows.map((r) => r.url), ...docRows.map((r) => r.url), ...otherRows.map((r) => r.url), ...paintRows.map((r) => r.url),
+        ...damageRows.map((r) => r.photo_url).filter(isRemote),
+        ...paintReadingRows.map((r) => r.photo_url).filter(isRemote),
+      ]);
+      const unused = [...replacedRef.current].filter((u) => !stillUsed.has(u));
+      replacedRef.current.clear();
+      if (unused.length) void removeStoredFiles(unused);
 
       // react-native-web's Alert is a no-op, so the original success dialog
       // (with navigation in its button callback) silently did nothing on web —
@@ -1245,13 +1398,14 @@ export function InspectionWizardScreen({
   };
 
   return (
-    <KeyboardAvoidingView
+    <KeyboardAvoider
       style={{ flex: 1, backgroundColor: theme.colors.bg }}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
       // Stepper sits at the top + the system status bar — give the
       // keyboard offset enough room so the price inputs don't end up
       // pushed off-screen when the keyboard opens.
-      keyboardVerticalOffset={Platform.OS === "ios" ? 64 : 0}
+      offset={64}
+      // No password fields here: only a small margin above the keyboard.
+      margin={8}
     >
       <Stepper step={step} t={t} />
 
@@ -1272,6 +1426,7 @@ export function InspectionWizardScreen({
       )}
 
       <ScrollView
+        ref={stepScrollRef}
         contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
         keyboardShouldPersistTaps="handled"
       >
@@ -1293,6 +1448,7 @@ export function InspectionWizardScreen({
                 setTransmission(""); setFuelType(""); setMarketSpec("");
                 setMakeOther(false); setModelOther(false); setMarketOther(false); setBodyTypeOther(false);
                 setPaintReadings({});
+                setPhotos({}); setOtherPhotos([]); setDocs({}); setDamages({}); setPaintThickness(null);
                 setDecoded({}); manuallyEditedRef.current = new Set(); lastDecodedVinRef.current = "";
                 setStep(1); setRestoredAt(null);
               }}
@@ -1337,7 +1493,7 @@ export function InspectionWizardScreen({
                 ) : vinStatus === "ok" ? <DecodedBadge t={t} /> : null
               }
             >
-              <TextInput value={vin} onChangeText={(v) => setVin(v.toUpperCase())} autoCapitalize="characters" maxLength={17} style={styles.input} editable={!readOnly} placeholder="WBA1234567890XXXX" placeholderTextColor={theme.colors.textLight} />
+              <TextInput returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(makeFieldRef, yearFieldRef, modelFieldRef, trimFieldRef, mileageFieldRef, colorFieldRef, bodyTypeFieldRef, engineFieldRef, drivetrainFieldRef, marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={vin} onChangeText={(v) => setVin(v.toUpperCase())} autoCapitalize="characters" maxLength={17} style={styles.input} editable={!readOnly} placeholder="WBA1234567890XXXX" placeholderTextColor={theme.colors.textLight} />
             </Field>
             {vinStatus === "invalid" && !readOnly && (
               <Text style={styles.vinFailText}>
@@ -1364,7 +1520,7 @@ export function InspectionWizardScreen({
               <Field label={t("details.make")} required style={{ flex: 1 }} badge={decoded.make ? <DecodedBadge t={t} /> : null}>
                 {makeOther ? (
                   <View>
-                    <TextInput value={make} onChangeText={(v) => { markEdited("make"); setMake(v); }} style={styles.input} editable={!readOnly} placeholder={t("details.otherMakePlaceholder")} placeholderTextColor={theme.colors.textLight} />
+                    <TextInput ref={makeFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(yearFieldRef, modelFieldRef, trimFieldRef, mileageFieldRef, colorFieldRef, bodyTypeFieldRef, engineFieldRef, drivetrainFieldRef, marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={make} onChangeText={(v) => { markEdited("make"); setMake(v); }} style={styles.input} editable={!readOnly} placeholder={t("details.otherMakePlaceholder")} placeholderTextColor={theme.colors.textLight} />
                     {!readOnly && <Pressable onPress={() => { setMakeOther(false); setMakePickerOpen(true); }} hitSlop={6}><Text style={styles.pickFromList}>{t("details.pickFromList")}</Text></Pressable>}
                   </View>
                 ) : (
@@ -1372,14 +1528,14 @@ export function InspectionWizardScreen({
                 )}
               </Field>
               <Field label={t("details.year")} required style={{ flex: 1 }} badge={decoded.year ? <DecodedBadge t={t} /> : null}>
-                <TextInput value={year} onChangeText={(v) => { markEdited("year"); setYear(v.replace(/[^0-9]/g, "")); }} keyboardType="number-pad" maxLength={4} style={styles.input} editable={!readOnly} placeholder="2023" placeholderTextColor={theme.colors.textLight} />
+                <TextInput ref={yearFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(modelFieldRef, trimFieldRef, mileageFieldRef, colorFieldRef, bodyTypeFieldRef, engineFieldRef, drivetrainFieldRef, marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={year} onChangeText={(v) => { markEdited("year"); setYear(v.replace(/[^0-9]/g, "")); }} keyboardType="number-pad" maxLength={4} style={styles.input} editable={!readOnly} placeholder="2023" placeholderTextColor={theme.colors.textLight} />
               </Field>
             </View>
 
             <Field label={t("details.model")} required badge={decoded.model ? <DecodedBadge t={t} /> : null}>
               {(modelOther || makeOther || modelOptions.length === 0) ? (
                 <View>
-                  <TextInput value={model} onChangeText={(v) => { markEdited("model"); setModel(v); }} style={styles.input} editable={!readOnly} placeholder={make ? t("details.otherModelPlaceholder") : t("details.modelSelectFirst")} placeholderTextColor={theme.colors.textLight} />
+                  <TextInput ref={modelFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(trimFieldRef, mileageFieldRef, colorFieldRef, bodyTypeFieldRef, engineFieldRef, drivetrainFieldRef, marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={model} onChangeText={(v) => { markEdited("model"); setModel(v); }} style={styles.input} editable={!readOnly} placeholder={make ? t("details.otherModelPlaceholder") : t("details.modelSelectFirst")} placeholderTextColor={theme.colors.textLight} />
                   {!readOnly && !makeOther && modelOptions.length > 0 && (
                     <Pressable onPress={() => { setModelOther(false); setModelPickerOpen(true); }} hitSlop={6}><Text style={styles.pickFromList}>{t("details.pickFromList")}</Text></Pressable>
                   )}
@@ -1390,7 +1546,7 @@ export function InspectionWizardScreen({
             </Field>
 
             <Field label={t("details.trim")} badge={decoded.trim ? <DecodedBadge t={t} /> : null}>
-              <TextInput value={trim} onChangeText={(v) => { markEdited("trim"); setTrim(v); }} style={styles.input} editable={!readOnly} placeholder="GT3, SVJ, EX-V6" placeholderTextColor={theme.colors.textLight} />
+              <TextInput ref={trimFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(mileageFieldRef, colorFieldRef, bodyTypeFieldRef, engineFieldRef, drivetrainFieldRef, marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={trim} onChangeText={(v) => { markEdited("trim"); setTrim(v); }} style={styles.input} editable={!readOnly} placeholder="GT3, SVJ, EX-V6" placeholderTextColor={theme.colors.textLight} />
               {!readOnly && trimSuggestionsShown.length > 0 && (
                 <ScrollView
                   horizontal
@@ -1409,22 +1565,22 @@ export function InspectionWizardScreen({
             </Field>
 
             <View style={{ flexDirection: "row", gap: 10 }}>
-              <Field label={t("details.mileage")} style={{ flex: 1 }}><TextInput value={mileage} onChangeText={setMileage} keyboardType="number-pad" style={styles.input} editable={!readOnly} placeholder="42 000" placeholderTextColor={theme.colors.textLight} /></Field>
-              <Field label={t("details.color")} style={{ flex: 1 }}><TextInput value={color} onChangeText={setColor} style={styles.input} editable={!readOnly} placeholder={t("details.colorExample")} placeholderTextColor={theme.colors.textLight} /></Field>
+              <Field label={t("details.mileage")} style={{ flex: 1 }}><TextInput ref={mileageFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(colorFieldRef, bodyTypeFieldRef, engineFieldRef, drivetrainFieldRef, marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={mileage} onChangeText={setMileage} keyboardType="number-pad" style={styles.input} editable={!readOnly} placeholder="42 000" placeholderTextColor={theme.colors.textLight} /></Field>
+              <Field label={t("details.color")} style={{ flex: 1 }}><TextInput ref={colorFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(bodyTypeFieldRef, engineFieldRef, drivetrainFieldRef, marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={color} onChangeText={setColor} style={styles.input} editable={!readOnly} placeholder={t("details.colorExample")} placeholderTextColor={theme.colors.textLight} /></Field>
             </View>
 
             <View style={{ flexDirection: "row", gap: 10 }}>
               <Field label={t("details.bodyType")} style={{ flex: 1 }} badge={decoded.bodyType ? <DecodedBadge t={t} /> : null}>
                 {bodyTypeOther ? (
                   <View>
-                    <TextInput value={bodyType} onChangeText={(v) => { markEdited("bodyType"); setBodyType(v); }} style={styles.input} editable={!readOnly} placeholder={t("bodyType.otherPlaceholder")} placeholderTextColor={theme.colors.textLight} />
+                    <TextInput ref={bodyTypeFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(engineFieldRef, drivetrainFieldRef, marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={bodyType} onChangeText={(v) => { markEdited("bodyType"); setBodyType(v); }} style={styles.input} editable={!readOnly} placeholder={t("bodyType.otherPlaceholder")} placeholderTextColor={theme.colors.textLight} />
                     {!readOnly && <Pressable onPress={() => { setBodyTypeOther(false); setBodyType(""); setBodyTypePickerOpen(true); }} hitSlop={6}><Text style={styles.pickFromList}>{t("details.pickFromList")}</Text></Pressable>}
                   </View>
                 ) : (
                   <SelectField value={bodyTypeDisplay} placeholder={t("bodyType.select")} onPress={() => setBodyTypePickerOpen(true)} disabled={readOnly} />
                 )}
               </Field>
-              <Field label={t("details.engine")} style={{ flex: 1 }} badge={decoded.engine ? <DecodedBadge t={t} /> : null}><TextInput value={engine} onChangeText={(v) => { markEdited("engine"); setEngine(v); }} style={styles.input} editable={!readOnly} placeholder={t("details.engineExample")} placeholderTextColor={theme.colors.textLight} /></Field>
+              <Field label={t("details.engine")} style={{ flex: 1 }} badge={decoded.engine ? <DecodedBadge t={t} /> : null}><TextInput ref={engineFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(drivetrainFieldRef, marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={engine} onChangeText={(v) => { markEdited("engine"); setEngine(v); }} style={styles.input} editable={!readOnly} placeholder={t("details.engineExample")} placeholderTextColor={theme.colors.textLight} /></Field>
             </View>
 
             <Field label={t("details.transmission")} badge={decoded.transmission ? <DecodedBadge t={t} /> : null}>
@@ -1435,12 +1591,12 @@ export function InspectionWizardScreen({
               <PillGroup options={FUEL_TYPES} value={fuelType} onChange={(v) => { markEdited("fuelType"); setFuelType(v as FuelType); }} render={(v) => t(`fuel.${v}`)} disabled={readOnly} />
             </Field>
 
-            <Field label={t("details.drivetrain")} badge={decoded.drivetrain ? <DecodedBadge t={t} /> : null}><TextInput value={drivetrain} onChangeText={(v) => { markEdited("drivetrain"); setDrivetrain(v); }} style={styles.input} editable={!readOnly} placeholder={t("details.drivetrainExample")} placeholderTextColor={theme.colors.textLight} /></Field>
+            <Field label={t("details.drivetrain")} badge={decoded.drivetrain ? <DecodedBadge t={t} /> : null}><TextInput ref={drivetrainFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(marketSpecFieldRef, cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={drivetrain} onChangeText={(v) => { markEdited("drivetrain"); setDrivetrain(v); }} style={styles.input} editable={!readOnly} placeholder={t("details.drivetrainExample")} placeholderTextColor={theme.colors.textLight} /></Field>
 
             <Field label={t("details.marketSpec")} required>
               {marketOther ? (
                 <View>
-                  <TextInput value={marketSpec} onChangeText={setMarketSpec} style={styles.input} editable={!readOnly} placeholder={t("details.marketSpecOther")} placeholderTextColor={theme.colors.textLight} />
+                  <TextInput ref={marketSpecFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(cityFieldRef, sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={marketSpec} onChangeText={setMarketSpec} style={styles.input} editable={!readOnly} placeholder={t("details.marketSpecOther")} placeholderTextColor={theme.colors.textLight} />
                   {!readOnly && <Pressable onPress={() => { setMarketOther(false); setMarketSpec(""); setMarketPickerOpen(true); }} hitSlop={6}><Text style={styles.pickFromList}>{t("details.pickFromList")}</Text></Pressable>}
                 </View>
               ) : (
@@ -1448,10 +1604,10 @@ export function InspectionWizardScreen({
               )}
             </Field>
 
-            <Field label={t("details.city")}><TextInput value={city} onChangeText={setCity} style={styles.input} editable={!readOnly} /></Field>
+            <Field label={t("details.city")}><TextInput ref={cityFieldRef} autoCapitalize="words" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(sellerNameFieldRef, sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={city} onChangeText={setCity} style={styles.input} editable={!readOnly} /></Field>
             <View style={{ flexDirection: "row", gap: 10 }}>
-              <Field label={t("details.sellerName")} style={{ flex: 1 }}><TextInput value={sellerName} onChangeText={setSellerName} style={styles.input} editable={!readOnly} placeholder="Ahmed Al Rashid" placeholderTextColor={theme.colors.textLight} /></Field>
-              <Field label={t("details.sellerPhone")} style={{ flex: 1 }}><TextInput value={sellerPhone} onChangeText={setSellerPhone} keyboardType="phone-pad" style={styles.input} editable={!readOnly} placeholder="+971 50 …" placeholderTextColor={theme.colors.textLight} /></Field>
+              <Field label={t("details.sellerName")} style={{ flex: 1 }}><TextInput ref={sellerNameFieldRef} autoCapitalize="words" autoComplete="name" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(sellerPhoneFieldRef, startingPriceFieldRef, reservePriceFieldRef)} value={sellerName} onChangeText={setSellerName} style={styles.input} editable={!readOnly} placeholder="Ahmed Al Rashid" placeholderTextColor={theme.colors.textLight} /></Field>
+              <Field label={t("details.sellerPhone")} style={{ flex: 1 }}><TextInput ref={sellerPhoneFieldRef} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => focusFirst(startingPriceFieldRef, reservePriceFieldRef)} value={sellerPhone} onChangeText={setSellerPhone} keyboardType="phone-pad" style={styles.input} editable={!readOnly} placeholder="+971 50 …" placeholderTextColor={theme.colors.textLight} /></Field>
             </View>
 
             {/* Pricing — sent to the admin panel with the rest of the
@@ -1463,6 +1619,11 @@ export function InspectionWizardScreen({
             <View style={{ flexDirection: "row", gap: 10 }}>
               <Field label={`${t("details.startingPrice")} (AED)`} required style={{ flex: 1 }}>
                 <TextInput
+                  ref={startingPriceFieldRef}
+                  // Last field unless the reserve price shows (bidding on).
+                  returnKeyType={bidding ? "next" : "done"}
+                  submitBehavior={bidding ? "submit" : "blurAndSubmit"}
+                  onSubmitEditing={() => { if (bidding) focusFirst(reservePriceFieldRef); }}
                   value={startingPrice}
                   onChangeText={(v) => setStartingPrice(v.replace(/[^0-9]/g, ""))}
                   keyboardType="number-pad"
@@ -1474,6 +1635,8 @@ export function InspectionWizardScreen({
               </Field>
               {bidding && <Field label={`${t("details.reservePrice")} (AED)`} style={{ flex: 1 }}>
                 <TextInput
+                  ref={reservePriceFieldRef}
+                  returnKeyType="done"
                   value={reservePrice}
                   onChangeText={(v) => setReservePrice(v.replace(/[^0-9]/g, ""))}
                   keyboardType="number-pad"
@@ -1580,7 +1743,7 @@ export function InspectionWizardScreen({
                           onPress={() => takePhoto(s.key, "photo")}
                           style={({ pressed }) => [
                             styles.photoTile,
-                            photos[s.key] && styles.photoTileDone,
+                            photos[s.key]?.remote && styles.photoTileDone,
                             pressed && { opacity: 0.92 },
                           ]}
                           disabled={readOnly || uploading !== null}
@@ -1794,8 +1957,11 @@ export function InspectionWizardScreen({
               t={t}
               initial={pickerOpen ? (damages[pickerOpen.panel] ?? { level: "none", description: "" }) : { level: "none", description: "" }}
               hasPhoto={!!(pickerOpen && damages[pickerOpen.panel]?.photoUrl)}
-              onTakePhoto={() => {
+              onTakePhoto={(level, desc) => {
                 if (pickerOpen) {
+                  // Keep what was chosen in the sheet: the photo used to create
+                  // the damage as "cosmetic" with no note, dropping both.
+                  setDamage(pickerOpen.panel, level === "none" ? "cosmetic" : level, desc);
                   setPickerOpen(null);
                   // Defer the camera launch so the modal can dismiss cleanly.
                   setTimeout(() => takePhoto(pickerOpen.panel, "damage"), 250);
@@ -1840,7 +2006,10 @@ export function InspectionWizardScreen({
                   </View>
                   <View style={styles.paintPanelRow}>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.label}>{t("paint.microns")}</Text>
+                      <Text style={styles.label}>
+                        {t("paint.microns").replace(/\s*\(µm\)\s*$/, "")}
+                        <Text style={{ textTransform: "none" }}> (µm)</Text>
+                      </Text>
                       <TextInput
                         value={r.microns}
                         onChangeText={(v) => setPaintField(panel.key, { microns: v.replace(/[^0-9.]/g, "") })}
@@ -1904,7 +2073,7 @@ export function InspectionWizardScreen({
                   onPress={() => takePhoto(s.key, "document")}
                   style={({ pressed }) => [
                     styles.photoTile,
-                    docs[s.key] && styles.photoTileDone,
+                    isRemote(docs[s.key]) && styles.photoTileDone,
                     pressed && { opacity: 0.92 },
                   ]}
                   disabled={readOnly || uploading !== null}
@@ -1912,7 +2081,11 @@ export function InspectionWizardScreen({
                   {docs[s.key] ? (
                     <>
                       <StoredImage uri={docs[s.key]} style={StyleSheet.absoluteFill} />
-                      <View style={styles.photoOverlay}><Icon name="checkmark" size={14} color={theme.colors.white} /></View>
+                      <View style={styles.photoOverlay}>
+                        {uploading === s.key
+                          ? <ActivityIndicator size="small" color={theme.colors.white} />
+                          : <Icon name={isRemote(docs[s.key]) ? "checkmark" : "cloud-upload-outline"} size={14} color={theme.colors.white} />}
+                      </View>
                     </>
                   ) : (
                     <View style={styles.photoEmpty}>
@@ -2041,12 +2214,13 @@ export function InspectionWizardScreen({
         )}
       </ScrollView>
 
-      {/* Step nav */}
-      <View style={styles.navBar}>
+      {/* Step nav — on Android hidden while the keyboard is open, so the
+          form keeps the room (the keyboard's own key closes it first). */}
+      {!(Platform.OS === "android" && keyboardOpen) && <View style={styles.navBar}>
         <Button label={t("common.back")} variant="outline" onPress={() => step === 1 ? navigation.goBack() : setStep((s) => s - 1)} style={{ flex: 1 }} />
         {step < STEPS.length && <Button label={t("common.next")} onPress={() => setStep((s) => Math.min(STEPS.length, s + 1))} style={{ flex: 1 }} />}
-      </View>
-    </KeyboardAvoidingView>
+      </View>}
+    </KeyboardAvoider>
   );
 }
 
@@ -2185,14 +2359,22 @@ function DamagePicker({
   hasPhoto: boolean;
   onClose: () => void;
   onSave: (level: DamageLevel, description: string) => void;
-  onTakePhoto: () => void;
+  onTakePhoto: (level: DamageLevel, description: string) => void;
 }) {
   const [level, setLevel] = useState<DamageLevel>(initial.level);
   const [desc, setDesc] = useState(initial.description);
-  useEffect(() => { setLevel(initial.level); setDesc(initial.description); }, [open, initial]);
+  // Start from the saved values when the sheet opens (or the panel changes) —
+  // NOT on every parent render: `initial` is a new object each render, so the
+  // choice and the note were reset whenever the wizard re-rendered (e.g. when
+  // the keyboard opened or closed).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setLevel(initial.level); setDesc(initial.description); } }, [open, panel]);
   if (!open) return null;
   return (
-    <Modal transparent animationType="slide" onRequestClose={onClose} visible>
+    // Android Back saves what was chosen: the Back that hides the keyboard also
+    // reaches onRequestClose (it cannot be told apart in JS), and closing here
+    // used to throw away the severity and the note. Cancel still discards.
+    <Modal transparent animationType="slide" onRequestClose={() => onSave(level, desc)} visible>
       <View style={styles.modalScrim}>
         <View style={styles.modalCard}>
           <Text style={styles.modalTitle}>{panel ? t(panelLabelKey(panel)) : ""}</Text>
@@ -2225,7 +2407,7 @@ function DamagePicker({
 
           {level !== "none" && (
             <Pressable
-              onPress={onTakePhoto}
+              onPress={() => onTakePhoto(level, desc)}
               style={({ pressed }) => [styles.modalPhotoBtn, pressed && { opacity: 0.92 }]}
             >
               <Icon name={hasPhoto ? "camera" : "camera-outline"} size={18} color={theme.colors.brand} />
