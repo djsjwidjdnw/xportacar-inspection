@@ -15,7 +15,8 @@ export type IconName =
   | "warning-outline" | "eye-off-outline" | "folder-open-outline" | "cloud-upload-outline"
   | "globe-outline" | "search-outline" | "close-circle" | "chevron-down" | "chevron-up"
   | "color-palette-outline" | "images-outline" | "key-outline"
-  | "person-outline" | "clipboard-outline";
+  | "person-outline" | "clipboard-outline" | "barcode-outline" | "calendar-outline"
+  | "image-outline" | "layers-outline" | "location-outline" | "speedometer-outline" | "time-outline" | "cloud-outline" | "grid-outline" | "cog-outline";
 
 export function Icon({
   name,
@@ -98,8 +99,38 @@ export function Icon({
       return <Svg {...p}><Circle cx="12" cy="8" r="4" /><Path d="M5.5 20.5a7.5 7.5 0 0 1 13 0" /></Svg>;
     case "clipboard-outline":
       return <Svg {...p}><Path d="M9 4H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2" /><Rect x="9" y="2" width="6" height="4" rx="1" /></Svg>;
-    default:
-      // Unknown name — render a neutral dot so layout never breaks.
+    case "chevron-down":
+      return <Svg {...p}><Polyline points="6 9 12 15 18 9" /></Svg>;
+    case "chevron-up":
+      return <Svg {...p}><Polyline points="18 15 12 9 6 15" /></Svg>;
+    case "search-outline":
+      return <Svg {...p}><Circle cx="11" cy="11" r="8" /><Line x1="21" y1="21" x2="16.65" y2="16.65" /></Svg>;
+    case "close-circle":
+      return <Svg {...p}><Circle cx="12" cy="12" r="10" /><Line x1="15" y1="9" x2="9" y2="15" /><Line x1="9" y1="9" x2="15" y2="15" /></Svg>;
+    case "color-palette-outline":
+      return <Svg {...p}><Path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z" /><Circle cx="7.5" cy="11.5" r="1" /><Circle cx="10" cy="7" r="1" /><Circle cx="15" cy="7" r="1" /><Circle cx="17.5" cy="11" r="1" /></Svg>;
+    case "barcode-outline":
+      return <Svg {...p}><Path d="M3 5v14M6 5v14M10 5v14M13 5v14M17 5v14M21 5v14" /></Svg>;
+    case "calendar-outline":
+      return <Svg {...p}><Rect x="3" y="4" width="18" height="18" rx="2" /><Line x1="16" y1="2" x2="16" y2="6" /><Line x1="8" y1="2" x2="8" y2="6" /><Line x1="3" y1="10" x2="21" y2="10" /></Svg>;
+    case "image-outline":
+    case "images-outline":
+      return <Svg {...p}><Rect x="3" y="3" width="18" height="18" rx="2" /><Circle cx="8.5" cy="8.5" r="1.5" /><Polyline points="21 15 16 10 5 21" /></Svg>;
+    case "layers-outline":
+      return <Svg {...p}><Path d="M12 2 2 7l10 5 10-5-10-5z" /><Polyline points="2 17 12 22 22 17" /><Polyline points="2 12 12 17 22 12" /></Svg>;
+    case "location-outline":
+      return <Svg {...p}><Path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><Circle cx="12" cy="10" r="3" /></Svg>;
+    case "speedometer-outline":
+      return <Svg {...p}><Path d="M3.34 19a10 10 0 1 1 17.32 0" /><Path d="M12 14l4-4" /></Svg>;
+    case "grid-outline":
+      return <Svg {...p}><Rect x="3" y="3" width="7" height="7" rx="1" /><Rect x="14" y="3" width="7" height="7" rx="1" /><Rect x="3" y="14" width="7" height="7" rx="1" /><Rect x="14" y="14" width="7" height="7" rx="1" /></Svg>;
+    case "cog-outline":
+      return <Svg {...p}><Circle cx="12" cy="12" r="3" /><Path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></Svg>;
+    case "cloud-outline":
+      return <Svg {...p}><Path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" /></Svg>;
+    case "time-outline":
+      return <Svg {...p}><Circle cx="12" cy="12" r="10" /><Polyline points="12 6 12 12 16 14" /></Svg>;
+    default:      // Unknown name — render a neutral dot so layout never breaks.
       return <Svg {...p}><Circle cx="12" cy="12" r="9" /></Svg>;
   }
 }
