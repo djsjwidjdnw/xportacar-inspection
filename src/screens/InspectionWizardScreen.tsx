@@ -26,6 +26,8 @@ import {
 } from "../lib/vehicleData";
 import { decodeVin, isValidVin, type DecodedVin, type FuelType, type Transmission } from "../lib/vinDecoder";
 import { base64ToBytes } from "../lib/bytes";
+import { DOCS_BUCKET, docUrlFor } from "../lib/vehicleDocs";
+import { StoredImage } from "../components/StoredImage";
 
 type TFunc = (key: string, values?: Record<string, string | number>) => string;
 
@@ -88,12 +90,12 @@ async function compressForUpload(uri: string): Promise<{ uri: string; base64: st
 // Read a stored object's byte size via the list API (metadata only — no body
 // download). Returns null if it can't be determined. Used to reject 0-byte
 // uploads before they become a vehicle_photos row.
-async function uploadedSize(key: string): Promise<number | null> {
+async function uploadedSize(bucket: string, key: string): Promise<number | null> {
   try {
     const slash = key.lastIndexOf("/");
     const folder = key.slice(0, slash);
     const name = key.slice(slash + 1);
-    const { data } = await supabase.storage.from(STORAGE_BUCKET).list(folder, { search: name, limit: 100 });
+    const { data } = await supabase.storage.from(bucket).list(folder, { search: name, limit: 100 });
     const obj = data?.find((o) => o.name === name);
     const size = (obj?.metadata as { size?: number } | undefined)?.size;
     return typeof size === "number" ? size : null;
@@ -318,6 +320,10 @@ interface PaintReading { microns: string; photoUrl: string | null; notes: string
 const EMPTY_PAINT_READING: PaintReading = { microns: "", photoUrl: null, notes: "" };
 
 const STORAGE_BUCKET = "vehicle-photos";
+// Seller documents (category "documents": the Documents step and the
+// door-jamb VIN / registration photo slots) go to the PRIVATE bucket.
+const isDocumentSlot = (slotKey: string, kind: UploadKind) =>
+  kind === "document" || (kind === "photo" && PHOTO_SLOT_BY_KEY[slotKey]?.category === "documents");
 
 type UploadKind = "photo" | "document" | "other" | "damage" | "paint" | "paint_reading";
 
@@ -799,10 +805,12 @@ export function InspectionWizardScreen({
     slotKey: string,
     asset: { uri: string },
     prefix: "photos" | "documents" | "other" | "damages",
+    privateDoc = false,
   ) => {
     const ts  = Date.now();
     const safe = slotKey.replace(/[^a-z0-9-]+/gi, "_").toLowerCase();
-    const key = `${prefix}/${user?.id ?? "anon"}/${ts}-${safe}.jpg`;
+    const bucket = privateDoc ? DOCS_BUCKET : STORAGE_BUCKET;
+    const key = `${privateDoc ? "documents" : prefix}/${user?.id ?? "anon"}/${ts}-${safe}.jpg`;
 
     // Build the upload body as REAL bytes. On web the file-input object-URL
     // blob uploads fine (browser fetch reads file bodies). On native,
@@ -833,7 +841,7 @@ export function InspectionWizardScreen({
     const size = body instanceof Uint8Array ? body.byteLength : body.size;
 
     const { error } = await supabase.storage
-      .from(STORAGE_BUCKET)
+      .from(bucket)
       .upload(key, body, { contentType, upsert: false });
     if (error) { if (__DEV__) console.error(`[upload] storage error (${slotKey}):`, JSON.stringify(error)); throw error; }
 
@@ -841,13 +849,14 @@ export function InspectionWizardScreen({
     // empty, delete it and fail so we never persist a vehicle_photos row that
     // points at a 0-byte file. (null = couldn't verify; local bytes already
     // checked > 0, so we let it through.)
-    const stored = await uploadedSize(key);
+    const stored = await uploadedSize(bucket, key);
     if (stored === 0) {
-      await supabase.storage.from(STORAGE_BUCKET).remove([key]).catch(() => {});
+      await supabase.storage.from(bucket).remove([key]).catch(() => {});
       if (__DEV__) console.error(`[upload] 0-byte object stored for ${slotKey} — removed`);
       throw new Error(t("submit.uploadEmptyBody"));
     }
 
+    if (privateDoc) return docUrlFor(key);
     const { data: publicUrl } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(key);
     return publicUrl.publicUrl;
   }, [user, t]);
@@ -910,7 +919,7 @@ export function InspectionWizardScreen({
         : kind === "damage" ? "damages"
         : kind === "other"  ? "other"
         : "photos";
-      const url = await uploadOne(slotKey, asset, prefix);
+      const url = await uploadOne(slotKey, asset, prefix, isDocumentSlot(slotKey, kind));
       if (kind === "photo") {
         setPhotos((p) => ({ ...p, [slotKey]: { local: localUri, remote: url } }));
       } else if (kind === "paint") {
@@ -1578,7 +1587,7 @@ export function InspectionWizardScreen({
                         >
                           {photos[s.key] ? (
                             <>
-                              <Image source={{ uri: photos[s.key].local }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                              <StoredImage uri={photos[s.key].local} style={StyleSheet.absoluteFill} />
                               <View style={styles.photoOverlay}>
                                 <Icon
                                   name={photos[s.key].remote ? "checkmark" : "cloud-upload-outline"}
@@ -1902,7 +1911,7 @@ export function InspectionWizardScreen({
                 >
                   {docs[s.key] ? (
                     <>
-                      <Image source={{ uri: docs[s.key] }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                      <StoredImage uri={docs[s.key]} style={StyleSheet.absoluteFill} />
                       <View style={styles.photoOverlay}><Icon name="checkmark" size={14} color={theme.colors.white} /></View>
                     </>
                   ) : (
