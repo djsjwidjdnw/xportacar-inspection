@@ -23,6 +23,24 @@ export type Locale = "en" | "de" | "ar" | "fr";
 export const SUPPORTED: Locale[] = ["en", "de", "ar", "fr"];
 const STORE_KEY = "xpc_locale";
 
+// First launch (no profile language, nothing stored): the device language when
+// the app speaks it, else English. Hermes' Intl reports the system locale; the
+// I18nManager constant is the fallback. No native module needed.
+function deviceLocale(): Locale | null {
+  const pick = (tag: string | undefined | null): Locale | null => {
+    const lang = String(tag ?? "").toLowerCase().split(/[-_]/)[0];
+    return (SUPPORTED as string[]).includes(lang) ? (lang as Locale) : null;
+  };
+  try {
+    const l = pick(Intl.DateTimeFormat().resolvedOptions().locale);
+    if (l) return l;
+  } catch { /* no Intl */ }
+  try {
+    const c = (I18nManager as unknown as { getConstants?: () => { localeIdentifier?: string } }).getConstants?.();
+    return pick(c?.localeIdentifier);
+  } catch { return null; }
+}
+
 // Display metadata for the language switcher — same flags/labels as the buyer app.
 export const LANG_LABELS: Record<Locale, { label: string; flag: string }> = {
   en: { label: "English",  flag: "🇬🇧" },
@@ -73,6 +91,14 @@ const en: Dict = {
   "auth.missingInfo":  "Missing info",
   "auth.missingBody":  "Enter email and password.",
   "auth.signInFailed": "Sign in failed",
+  "authErr.invalidCredentials": "The email or password is incorrect.",
+  "authErr.emailNotConfirmed": "Please confirm your email address first: open the link we sent you.",
+  "authErr.rateLimited": "Too many attempts. Please wait a minute and try again.",
+  "authErr.weakPassword": "Choose a stronger password (at least 8 characters).",
+  "authErr.samePassword": "The new password must be different from the current one.",
+  "authErr.emailTaken": "An account with this email already exists. Please sign in.",
+  "authErr.network": "No connection. Check your internet and try again.",
+  "authErr.generic": "Something went wrong. Please try again.",
   "auth.foot":         "Need access? Contact your coordinator.",
   "auth.signUpLink":        "New inspector? Create an account",
 
@@ -509,6 +535,14 @@ const de: Dict = {
   "auth.missingInfo":  "Angaben fehlen",
   "auth.missingBody":  "E-Mail und Passwort eingeben.",
   "auth.signInFailed": "Anmeldung fehlgeschlagen",
+  "authErr.invalidCredentials": "E-Mail-Adresse oder Passwort ist falsch.",
+  "authErr.emailNotConfirmed": "Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse: Öffnen Sie den Link, den wir Ihnen gesendet haben.",
+  "authErr.rateLimited": "Zu viele Versuche. Bitte warten Sie eine Minute und versuchen Sie es erneut.",
+  "authErr.weakPassword": "Wählen Sie ein sichereres Passwort (mindestens 8 Zeichen).",
+  "authErr.samePassword": "Das neue Passwort muss sich vom aktuellen unterscheiden.",
+  "authErr.emailTaken": "Es gibt bereits ein Konto mit dieser E-Mail-Adresse. Bitte melden Sie sich an.",
+  "authErr.network": "Keine Verbindung. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.",
+  "authErr.generic": "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.",
   "auth.foot":         "Kein Zugang? Wenden Sie sich an Ihren Koordinator.",
   "auth.signUpLink":        "Neuer Inspektor? Konto erstellen",
 
@@ -923,6 +957,14 @@ const fr: Dict = {
   "auth.missingInfo":  "Informations manquantes",
   "auth.missingBody":  "Saisissez l'e-mail et le mot de passe.",
   "auth.signInFailed": "Échec de la connexion",
+  "authErr.invalidCredentials": "E-mail ou mot de passe incorrect.",
+  "authErr.emailNotConfirmed": "Veuillez d'abord confirmer votre adresse e-mail : ouvrez le lien que nous vous avons envoyé.",
+  "authErr.rateLimited": "Trop de tentatives. Veuillez patienter une minute et réessayer.",
+  "authErr.weakPassword": "Choisissez un mot de passe plus sûr (8 caractères minimum).",
+  "authErr.samePassword": "Le nouveau mot de passe doit être différent de l'actuel.",
+  "authErr.emailTaken": "Un compte existe déjà avec cette adresse e-mail. Veuillez vous connecter.",
+  "authErr.network": "Pas de connexion. Vérifiez votre connexion Internet et réessayez.",
+  "authErr.generic": "Une erreur s'est produite. Veuillez réessayer.",
   "auth.foot":         "Besoin d'un accès ? Contactez votre coordinateur.",
   "auth.signUpLink":        "Nouvel inspecteur ? Créez un compte",
 
@@ -1337,6 +1379,14 @@ const ar: Dict = {
   "auth.missingInfo":  "معلومات ناقصة",
   "auth.missingBody":  "أدخل البريد الإلكتروني وكلمة المرور.",
   "auth.signInFailed": "فشل تسجيل الدخول",
+  "authErr.invalidCredentials": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+  "authErr.emailNotConfirmed": "يرجى تأكيد بريدك الإلكتروني أولاً: افتح الرابط الذي أرسلناه إليك.",
+  "authErr.rateLimited": "محاولات كثيرة جدًا. يرجى الانتظار دقيقة ثم المحاولة مرة أخرى.",
+  "authErr.weakPassword": "اختر كلمة مرور أقوى (8 أحرف على الأقل).",
+  "authErr.samePassword": "يجب أن تختلف كلمة المرور الجديدة عن الحالية.",
+  "authErr.emailTaken": "يوجد حساب بهذا البريد الإلكتروني بالفعل. يرجى تسجيل الدخول.",
+  "authErr.network": "لا يوجد اتصال. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.",
+  "authErr.generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
   "auth.foot":         "تحتاج إلى صلاحية وصول؟ تواصل مع منسّقك.",
   "auth.signUpLink":        "فاحص جديد؟ أنشئ حسابًا",
 
@@ -1792,6 +1842,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         const stored = await SecureStore.getItemAsync(STORE_KEY).catch(() => null);
         if (stored && SUPPORTED.includes(stored as Locale)) next = stored as Locale;
       }
+      if (!next) next = deviceLocale();
       const resolved = next ?? "en";
       if (resolved !== "en") setLocaleState(resolved);
       applyRtl(resolved === "ar");

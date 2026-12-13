@@ -73,11 +73,19 @@ function makeTabIcon(name: string) {
   };
 }
 
+// Header-less screens start below the status bar (edge-to-edge since SDK 54:
+// content otherwise sat under the clock and scrolled beneath it).
+function useBelowStatusBar() {
+  const insets = useSafeAreaInsets();
+  return { paddingTop: insets.top, backgroundColor: theme.colors.bg };
+}
+
 // The "Inspect" tab: the dashboard plus the inspection wizard pushed on top.
 // Keeping the wizard inside this stack lets us hide the tab bar while the
 // inspector is deep in a capture flow (see MainTabs).
 function InspectStack() {
   const { t } = useTranslation();
+  const below = useBelowStatusBar();
   return (
     <Stack.Navigator
       screenOptions={{
@@ -85,7 +93,7 @@ function InspectStack() {
         animation: Platform.OS === "web" ? "none" : "default",
       }}
     >
-      <Stack.Screen name="Dashboard" component={DashboardScreen} />
+      <Stack.Screen name="Dashboard" component={DashboardScreen} options={{ contentStyle: below }} />
       <Stack.Screen
         name="Inspect"
         component={InspectionWizard}
@@ -97,6 +105,7 @@ function InspectStack() {
 
 function MainTabs() {
   const { t } = useTranslation();
+  const below = useBelowStatusBar();
   // Lift the tab bar above the iOS home indicator / Android nav buttons.
   const insets = useSafeAreaInsets();
   const tabBarStyle = {
@@ -134,13 +143,14 @@ function MainTabs() {
       <Tabs.Screen
         name="ProfileTab"
         component={ProfileScreen}
-        options={{ tabBarLabel: t("nav.profile"), tabBarIcon: makeTabIcon("person-outline") }}
+        options={{ tabBarLabel: t("nav.profile"), tabBarIcon: makeTabIcon("person-outline"), sceneStyle: below }}
       />
     </Tabs.Navigator>
   );
 }
 
 function AuthStack() {
+  const below = useBelowStatusBar();
   return (
     <Stack.Navigator
       screenOptions={{
@@ -148,8 +158,8 @@ function AuthStack() {
         animation: Platform.OS === "web" ? "none" : "default",
       }}
     >
-      <Stack.Screen name="Login" component={LoginScreen} />
-      <Stack.Screen name="Register" component={RegisterScreen} />
+      <Stack.Screen name="Login" component={LoginScreen} options={{ contentStyle: below }} />
+      <Stack.Screen name="Register" component={RegisterScreen} options={{ contentStyle: below }} />
     </Stack.Navigator>
   );
 }

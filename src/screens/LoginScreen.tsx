@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import {
-  ActivityIndicator, Alert, Image, InteractionManager, KeyboardAvoidingView, Modal, Platform,
-  Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, Image, InteractionManager, Platform,
+  Pressable, ScrollView, StyleSheet, Text, TextInput, View, Modal,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Icon } from "../components/Icon";
@@ -11,6 +11,9 @@ import { theme } from "../lib/theme";
 import { registerForPush } from "../lib/push";
 import { notify } from "../lib/ui";
 import { useTranslation } from "../lib/i18n";
+import { authErrorMessage } from "../lib/authErrors";
+import { KeyboardAvoider } from "../components/KeyboardAwareScroll";
+import { LanguagePills } from "../components/LanguagePills";
 
 export function LoginScreen({ navigation }: { navigation: { navigate: (s: string) => void } }) {
   const { t } = useTranslation();
@@ -25,13 +28,15 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (s: string
   const [resetEmail, setResetEmail] = useState("");
   const [resetSending, setResetSending] = useState(false);
 
+  const passwordFieldRef = useRef<TextInput>(null);
+
   const signIn = async () => {
     if (!email || !password) return Alert.alert(t("auth.missingInfo"), t("auth.missingBody"));
     setLoading(true);
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     setLoading(false);
     if (error) {
-      Alert.alert(t("auth.signInFailed"), error.message);
+      Alert.alert(t("auth.signInFailed"), authErrorMessage(error, t));
       return;
     }
     // Push is best-effort AND deferred off the login transition. The original
@@ -68,8 +73,9 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (s: string
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: theme.colors.bg }}>
+    <KeyboardAvoider style={{ flex: 1, backgroundColor: theme.colors.bg }}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <View style={styles.langRow}><LanguagePills /></View>
         <View style={styles.logoWrap}>
           <Image source={require("../../assets/logo.jpg")} style={styles.logo} resizeMode="contain" />
         </View>
@@ -83,6 +89,9 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (s: string
           <View style={styles.inputWrap}>
             <Icon name="mail-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
             <TextInput
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => passwordFieldRef.current?.focus()}
               value={email}
               onChangeText={setEmail}
               autoCapitalize="none"
@@ -100,8 +109,13 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (s: string
           <View style={styles.inputWrap}>
             <Icon name="lock-closed-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
             <TextInput
+              ref={passwordFieldRef}
+              returnKeyType="go"
+              onSubmitEditing={() => { void signIn(); }}
               value={password}
               onChangeText={setPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
               secureTextEntry={!showPw}
               autoComplete="password"
               placeholderTextColor={theme.colors.textLight}
@@ -143,9 +157,9 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (s: string
         animationType="fade"
         onRequestClose={() => { if (!resetSending) setResetOpen(false); }}
       >
-        <KeyboardAvoidingView
+        <KeyboardAvoider
+          sheet
           style={styles.mBackdrop}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
           <View style={styles.mSheet}>
             <View style={styles.mHeader}>
@@ -164,6 +178,8 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (s: string
             <View style={styles.inputWrap}>
               <Icon name="mail-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
               <TextInput
+                returnKeyType="send"
+                onSubmitEditing={() => { void sendReset(); }}
                 value={resetEmail}
                 onChangeText={setResetEmail}
                 autoCapitalize="none"
@@ -193,14 +209,15 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (s: string
               <Text style={styles.mCancelText}>{t("pw.cancel")}</Text>
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardAvoider>
       </Modal>
-    </KeyboardAvoidingView>
+    </KeyboardAvoider>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 24, paddingTop: 56, paddingBottom: 48 },
+  langRow: { alignItems: "center", marginBottom: 12 },
+  container: { padding: 24, paddingTop: 32, paddingBottom: 48 },
   logoWrap:  { alignItems: "center", marginBottom: 24 },
   logo:      { width: 180, height: 90 },
   tagline:   { fontSize: 11, fontWeight: "800", color: theme.colors.brand, letterSpacing: 1.5, textAlign: "center", textTransform: "uppercase" },

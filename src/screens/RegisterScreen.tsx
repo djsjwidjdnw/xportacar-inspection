@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import {
   Alert, Image, Platform, Pressable, StyleSheet, Text, TextInput, View,
 } from "react-native";
@@ -42,6 +42,13 @@ export function RegisterScreen({
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [confirmStandards, setConfirmStandards] = useState(false);
   const [showPw, setShowPw] = useState(false);
+  const emailFieldRef = useRef<TextInput>(null);
+  const passwordFieldRef = useRef<TextInput>(null);
+  const confirmPasswordFieldRef = useRef<TextInput>(null);
+  const phoneFieldRef = useRef<TextInput>(null);
+  const countryFieldRef = useRef<TextInput>(null);
+  const cityFieldRef = useRef<TextInput>(null);
+  const experienceFieldRef = useRef<TextInput>(null);
   const [loading, setLoading] = useState(false);
 
   const pickPhoto = async () => {
@@ -52,7 +59,7 @@ export function RegisterScreen({
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ["images"],
         quality: 0.7,
         allowsEditing: true,
       });
@@ -169,6 +176,9 @@ export function RegisterScreen({
         <View style={styles.inputWrap}>
           <Icon name="create-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
           <TextInput
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => emailFieldRef.current?.focus()}
             value={fullName}
             onChangeText={setFullName}
             autoCapitalize="words"
@@ -184,6 +194,10 @@ export function RegisterScreen({
         <View style={styles.inputWrap}>
           <Icon name="mail-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
           <TextInput
+            ref={emailFieldRef}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => passwordFieldRef.current?.focus()}
             value={email}
             onChangeText={setEmail}
             autoCapitalize="none"
@@ -201,8 +215,14 @@ export function RegisterScreen({
         <View style={styles.inputWrap}>
           <Icon name="lock-closed-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
           <TextInput
+            ref={passwordFieldRef}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => confirmPasswordFieldRef.current?.focus()}
             value={password}
             onChangeText={setPassword}
+            autoCapitalize="none"
+            autoCorrect={false}
             secureTextEntry={!showPw}
             autoComplete="password-new"
             placeholderTextColor={theme.colors.textLight}
@@ -220,8 +240,14 @@ export function RegisterScreen({
         <View style={styles.inputWrap}>
           <Icon name="lock-closed-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
           <TextInput
+            ref={confirmPasswordFieldRef}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => phoneFieldRef.current?.focus()}
             value={confirmPassword}
             onChangeText={setConfirmPassword}
+            autoCapitalize="none"
+            autoCorrect={false}
             secureTextEntry={!showPw}
             autoComplete="password-new"
             placeholderTextColor={theme.colors.textLight}
@@ -236,6 +262,10 @@ export function RegisterScreen({
         <View style={styles.inputWrap}>
           <Icon name="document-text-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
           <TextInput
+            ref={phoneFieldRef}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => countryFieldRef.current?.focus()}
             value={phone}
             onChangeText={setPhone}
             autoCapitalize="none"
@@ -252,6 +282,10 @@ export function RegisterScreen({
         <View style={styles.inputWrap}>
           <Icon name="globe-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
           <TextInput
+            ref={countryFieldRef}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => cityFieldRef.current?.focus()}
             value={country}
             onChangeText={setCountry}
             autoCapitalize="words"
@@ -267,6 +301,10 @@ export function RegisterScreen({
         <View style={styles.inputWrap}>
           <Icon name="globe-outline" size={16} color={theme.colors.textLight} style={styles.inputIcon} />
           <TextInput
+            ref={cityFieldRef}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => experienceFieldRef.current?.focus()}
             value={city}
             onChangeText={setCity}
             autoCapitalize="words"
@@ -280,6 +318,8 @@ export function RegisterScreen({
       <View style={styles.field}>
         <Text style={styles.label}>{t("isignup.experience")}</Text>
         <TextInput
+          ref={experienceFieldRef}
+          returnKeyType="default"
           value={experience}
           onChangeText={setExperience}
           multiline
@@ -339,7 +379,7 @@ export function RegisterScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 24, paddingTop: Platform.OS === "ios" ? 56 : 40, paddingBottom: 48, backgroundColor: theme.colors.bg },
+  container: { padding: 24, paddingTop: 16, paddingBottom: 48, backgroundColor: theme.colors.bg },
   backRow:   { flexDirection: "row", alignItems: "center", marginBottom: 12 },
   backIcon:  { transform: [{ rotate: "180deg" }] },
   backText:  { color: theme.colors.brand, fontSize: 13, fontWeight: "800", marginLeft: 4 },

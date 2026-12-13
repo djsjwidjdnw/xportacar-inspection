@@ -11,10 +11,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View, Modal,
 } from "react-native";
 import { Icon } from "./Icon";
 import { theme } from "../lib/theme";
+import { KeyboardAvoider } from "./KeyboardAwareScroll";
 
 export interface SelectOption {
   value: string;
@@ -60,9 +61,9 @@ export function SearchableSelect({
 
   return (
     <Modal transparent animationType="slide" onRequestClose={onClose} visible>
-      <KeyboardAvoidingView
+      <KeyboardAvoider
+        sheet
         style={styles.scrim}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <View style={styles.sheet}>
           <View style={styles.header}>
@@ -130,7 +131,7 @@ export function SearchableSelect({
             }
           />
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
     </Modal>
   );
 }

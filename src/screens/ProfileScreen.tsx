@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  ActivityIndicator, KeyboardAvoidingView, Modal, Platform,
-  Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Platform,
+  Pressable, ScrollView, StyleSheet, Text, TextInput, View, Modal,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Icon } from "../components/Icon";
@@ -12,7 +12,9 @@ import { supabase } from "../lib/supabase";
 import { theme } from "../lib/theme";
 import { notify } from "../lib/ui";
 import { useTranslation, SUPPORTED, LANG_LABELS, type Locale } from "../lib/i18n";
+import { appVersionLabel } from "../lib/appVersion";
 import type { ProfileRow } from "../lib/types";
+import { KeyboardAvoider } from "../components/KeyboardAwareScroll";
 
 // The inspector Profile tab. Identity header + editable name/company/country/
 // phone, plus the account actions that used to live in the Dashboard hero
@@ -133,7 +135,7 @@ export function ProfileScreen() {
   const inits = makeInitials(fullName, user.email);
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: theme.colors.bg }}>
+    <KeyboardAvoider style={{ flex: 1, backgroundColor: theme.colors.bg }}>
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingBottom: 40 }}
@@ -228,12 +230,12 @@ export function ProfileScreen() {
           <Text style={styles.deleteBtnText}>{t("deleteAccount.button")}</Text>
         </Pressable>
 
-        <Text style={styles.versionText}>XportACar Inspector · v1.0.0</Text>
+        <Text style={styles.versionText}>XportACar Inspector · {appVersionLabel()}</Text>
       </ScrollView>
 
       {/* Delete account confirmation modal */}
       <Modal visible={deleteOpen} transparent animationType="fade" onRequestClose={() => { if (!deleting) setDeleteOpen(false); }}>
-        <KeyboardAvoidingView style={styles.delBackdrop} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <KeyboardAvoider sheet style={styles.delBackdrop}>
           <View style={styles.delSheet}>
             <View style={styles.delHeader}>
               <View style={styles.delIconWrap}>
@@ -276,12 +278,12 @@ export function ProfileScreen() {
               <Text style={styles.delCancelText}>{t("deleteAccount.cancel")}</Text>
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardAvoider>
       </Modal>
 
       {/* Change password modal */}
       <Modal visible={pwOpen} transparent animationType="fade" onRequestClose={() => { if (!pwSaving) setPwOpen(false); }}>
-        <KeyboardAvoidingView style={styles.delBackdrop} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <KeyboardAvoider sheet style={styles.delBackdrop}>
           <View style={styles.delSheet}>
             <View style={styles.delHeader}>
               <View style={styles.pwIconWrap}>
@@ -306,9 +308,9 @@ export function ProfileScreen() {
               <Text style={styles.delCancelText}>{t("pw.cancel")}</Text>
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardAvoider>
       </Modal>
-    </KeyboardAvoidingView>
+    </KeyboardAvoider>
   );
 }
 
