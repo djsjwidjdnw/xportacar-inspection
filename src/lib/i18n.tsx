@@ -102,6 +102,9 @@ const en: Dict = {
   "isignup.errMatch":       "Passwords don't match.",
   "isignup.errConfirm":     "Please confirm you'll follow the quality standards.",
   "isignup.failed":         "Couldn't sign up",
+  "isignup.checkEmailTitle": "Check your email",
+  "isignup.checkEmailBody": "We've sent you a confirmation link. Confirm your email address, then sign in here.",
+  "isignup.tryAgain":       "Please check your connection and try again.",
 
   // Dashboard
   "dash.portal":            "INSPECTOR PORTAL",
@@ -535,6 +538,9 @@ const de: Dict = {
   "isignup.errMatch":       "Die Passwörter stimmen nicht überein.",
   "isignup.errConfirm":     "Bitte bestätige, dass du die Qualitätsstandards einhältst.",
   "isignup.failed":         "Registrierung fehlgeschlagen",
+  "isignup.checkEmailTitle": "Prüfe dein Postfach",
+  "isignup.checkEmailBody": "Wir haben dir einen Bestätigungslink geschickt. Bestätige deine E-Mail-Adresse und melde dich dann hier an.",
+  "isignup.tryAgain":       "Bitte prüfe deine Verbindung und versuche es erneut.",
 
   "dash.portal":            "INSPEKTOREN-PORTAL",
   "dash.greetingMorning":   "Guten Morgen",
@@ -946,6 +952,9 @@ const fr: Dict = {
   "isignup.errMatch":       "Les mots de passe ne correspondent pas.",
   "isignup.errConfirm":     "Veuillez confirmer que vous respecterez les normes de qualité.",
   "isignup.failed":         "Inscription impossible",
+  "isignup.checkEmailTitle": "Vérifiez votre boîte mail",
+  "isignup.checkEmailBody": "Nous vous avons envoyé un lien de confirmation. Confirmez votre adresse e-mail, puis connectez-vous ici.",
+  "isignup.tryAgain":       "Vérifiez votre connexion et réessayez.",
 
   "dash.portal":            "PORTAIL INSPECTEUR",
   "dash.greetingMorning":   "Bonjour",
@@ -1357,6 +1366,9 @@ const ar: Dict = {
   "isignup.errMatch":       "كلمتا المرور غير متطابقتين.",
   "isignup.errConfirm":     "يرجى تأكيد التزامك بمعايير الجودة.",
   "isignup.failed":         "تعذّر التسجيل",
+  "isignup.checkEmailTitle": "تحقق من بريدك الإلكتروني",
+  "isignup.checkEmailBody": "أرسلنا إليك رابط تأكيد. أكّد بريدك الإلكتروني ثم سجّل الدخول هنا.",
+  "isignup.tryAgain":       "يرجى التحقق من اتصالك والمحاولة مرة أخرى.",
 
   "dash.portal":            "بوابة الفاحص",
   "dash.greetingMorning":   "صباح الخير",

@@ -18,6 +18,10 @@ const WEB_URL =
   (Constants.expoConfig?.extra as { webUrl?: string } | undefined)?.webUrl ??
   "https://xportacar.com";
 
+// API calls go straight to www: the apex answers with a redirect, and a POST
+// body (the photo) should not depend on the client re-sending it.
+const API_URL = WEB_URL.replace(/^https:\/\/xportacar\.com/, "https://www.xportacar.com");
+
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export function RegisterScreen({
@@ -25,7 +29,7 @@ export function RegisterScreen({
 }: {
   navigation: { navigate: (s: string) => void; goBack: () => void };
 }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -86,106 +90,63 @@ export function RegisterScreen({
 
     setLoading(true);
 
-    // b. Create the auth user.
-    const { data, error } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-      options: {
-        data: { full_name: fullName, country, role: "inspector" },
-        // Route the confirmation-email link to a minimal inspector page rather
-        // than the buyer pending-verification screen. Without this, Supabase
-        // falls back to the dashboard Site URL (buyer-oriented). WEB_URL is the
-        // apex host and passes through the existing /auth/confirm handler.
-        emailRedirectTo: `${WEB_URL}/auth/confirm?next=/inspector-confirmed`,
-      },
-    });
-    if (error) {
-      Alert.alert(t("isignup.failed"), error.message);
+    // b. Register on the server. With e-mail confirmation on there is no
+    //    session yet, so this app could not save its own profile, photo or
+    //    application (RLS) — the server does it with the service role, sends
+    //    the welcome e-mail, alerts the admins and returns a short-lived token
+    //    for the optional ID photo.
+    type RegisterResponse = { ok?: boolean; error?: string; needsConfirm?: boolean; uploadToken?: string };
+    let res: RegisterResponse;
+    try {
+      const r = await fetch(`${API_URL}/api/auth/register-inspector`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          fullName: fullName.trim(),
+          phone,
+          country,
+          city,
+          experience,
+          confirmedStandards: true,
+          locale,
+        }),
+      });
+      res = (await r.json().catch(() => ({ ok: false }))) as RegisterResponse;
+    } catch {
       setLoading(false);
+      Alert.alert(t("isignup.failed"), t("isignup.tryAgain"));
+      return;
+    }
+    if (!res.ok) {
+      setLoading(false);
+      Alert.alert(t("isignup.failed"), res.error ?? t("isignup.tryAgain"));
       return;
     }
 
-    if (data.user) {
-      // c. Upsert the profile row (inspector, pending KYC).
+    // c. Optional ID photo (best-effort, never blocks signup).
+    if (photoUri && res.uploadToken) {
       try {
-        await supabase.from("profiles").upsert(
-          {
-            id: data.user.id,
-            email: email.trim(),
-            full_name: fullName,
-            country: country || null,
-            phone: phone || null,
-            role: "inspector",
-            kyc_status: "pending",
-          },
-          { onConflict: "id" },
-        );
-      } catch {
-        /* best-effort — RLS or transient failures must not block signup */
-      }
-
-      // d. Optional ID photo upload (best-effort, never blocks).
-      let idPhotoPath: string | null = null;
-      if (photoUri) {
-        try {
-          // Read raw bytes — RN blobs from fetch can be 0-byte, so go via
-          // arrayBuffer → Uint8Array which uploads reliably.
-          const bytes = new Uint8Array(await (await fetch(photoUri)).arrayBuffer());
-          const key = `${data.user.id}/idphoto-${Date.now()}.jpg`;
-          await supabase.storage
-            .from("inspector-docs")
-            .upload(key, bytes, { contentType: "image/jpeg", upsert: false });
-          idPhotoPath = key;
-        } catch {
-          idPhotoPath = null;
-        }
-      }
-
-      // e. Record the inspector application (best-effort).
-      try {
-        await supabase.from("inspector_applications").insert({
-          user_id: data.user.id,
-          full_name: fullName,
-          email: email.trim(),
-          phone: phone || null,
-          country: country || null,
-          city: city || null,
-          experience: experience || null,
-          id_photo_path: idPhotoPath,
-          confirmed_standards: true,
-          status: "approved",
-        });
-      } catch {
-        /* best-effort */
-      }
-
-      // f. Notify the web/admin side (best-effort, never blocks).
-      try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        if (session?.access_token) {
-          await fetch(`${WEB_URL}/api/notify/signup`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${session.access_token}`,
-            },
-            body: "{}",
-          });
-        }
+        const fd = new FormData();
+        fd.append("token", res.uploadToken);
+        fd.append("photo", { uri: photoUri, name: "idphoto.jpg", type: "image/jpeg" } as unknown as Blob);
+        await fetch(`${API_URL}/api/inspector/id-photo`, { method: "POST", body: fd });
       } catch {
         /* best-effort */
       }
     }
 
-    // g. Done. If a session exists the RootNavigator switches to the dashboard
-    // automatically (user becomes set). Otherwise email confirmation is on.
+    // d. Confirmation off → sign straight in (RootNavigator then switches to
+    //    the dashboard). Confirmation on → tell them to check their inbox.
+    if (!res.needsConfirm) {
+      const { error: signInErr } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      setLoading(false);
+      if (!signInErr) return;
+    }
     setLoading(false);
-    if (!data.session) {
-      Alert.alert("Check your email", "Confirm your email to finish signing up.");
-      navigation.goBack();
-    }
+    Alert.alert(t("isignup.checkEmailTitle"), t("isignup.checkEmailBody"));
+    navigation.goBack();
   };
 
   return (
