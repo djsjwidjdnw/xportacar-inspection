@@ -18,6 +18,7 @@ import { confirmAsync } from "../lib/ui";
 import { catalogTrims } from "../lib/trimCatalog";
 import { useAuth } from "../lib/auth";
 import { useTranslation, panelLabelKey } from "../lib/i18n";
+import { intlLocale } from "../lib/intl";
 import { useBiddingEnabled } from "../lib/settings";
 import type { VehicleRow } from "../lib/types";
 import { SearchableSelect, type SelectOption } from "../components/SearchableSelect";
@@ -373,7 +374,7 @@ export function InspectionWizardScreen({
 }) {
   const { user } = useAuth();
   const keyboardOpen = useKeyboardOpen();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const initialViewMode = !!route.params?.viewMode;
   const [viewMode, setViewMode] = useState(initialViewMode);
   // readOnly = either explicitly passed OR the user hasn't tapped Edit yet.
@@ -2105,18 +2106,18 @@ export function InspectionWizardScreen({
             <Card>
               <Text style={styles.reviewEyebrow}>{t("review.vehicle")}</Text>
               <Text style={styles.reviewTitle}>{year || "—"} {make || "—"} {model || "—"}</Text>
-              <Text style={styles.reviewSub}>VIN {vin || "—"} · {formatKm(Number(mileage) || 0)} · {color || "—"}</Text>
+              <Text style={styles.reviewSub}>VIN {vin || "—"} · {formatKm(Number(mileage) || 0, intlLocale(locale))} · {color || "—"}</Text>
 
               {startingPrice && (
                 <View style={styles.reviewPriceRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.reviewPriceLabel}>{t("review.startingPrice")}</Text>
-                    <Text style={styles.reviewPriceValue}>AED {Number(startingPrice).toLocaleString("en-GB")}</Text>
+                    <Text style={styles.reviewPriceValue}>AED {Number(startingPrice).toLocaleString(intlLocale(locale))}</Text>
                   </View>
                   {bidding && reservePrice && (
                     <View style={{ flex: 1 }}>
                       <Text style={styles.reviewPriceLabel}>{t("review.reserve")}</Text>
-                      <Text style={styles.reviewPriceValue}>AED {Number(reservePrice).toLocaleString("en-GB")}</Text>
+                      <Text style={styles.reviewPriceValue}>AED {Number(reservePrice).toLocaleString(intlLocale(locale))}</Text>
                     </View>
                   )}
                 </View>

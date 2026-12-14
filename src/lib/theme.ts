@@ -33,17 +33,18 @@ export const theme = {
   },
 };
 
-export const formatEur = (n: number | null | undefined): string => {
+export const formatEur = (n: number | null | undefined, intl = "en-GB"): string => {
   if (n == null) return "—";
   try {
-    return new Intl.NumberFormat("en-GB", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(n);
+    return new Intl.NumberFormat(intl, { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(n);
   } catch {
     return `€${Math.round(n).toLocaleString("en-GB")}`;
   }
 };
 
-export const formatKm = (n: number | null | undefined): string =>
-  n == null ? "—" : `${n.toLocaleString("en-GB")} km`;
+/** Kilometres in the app language: pass intlLocale(locale) from lib/intl. */
+export const formatKm = (n: number | null | undefined, intl = "en-GB"): string =>
+  n == null ? "—" : `${n.toLocaleString(intl)} km`;
 
 export const formatRemaining = (endIso: string): string => {
   const ms = new Date(endIso).getTime() - Date.now();

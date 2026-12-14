@@ -15,6 +15,7 @@ import { supabase } from "../lib/supabase";
 import { theme, formatKm } from "../lib/theme";
 import { confirmAsync, notify } from "../lib/ui";
 import { useTranslation } from "../lib/i18n";
+import { intlLocale } from "../lib/intl";
 import type { VehicleRow } from "../lib/types";
 
 type TFunc = (key: string, values?: Record<string, string | number>) => string;
@@ -42,7 +43,8 @@ type Section = { section: "drafts" } | { section: "changes" } | { section: "assi
 
 export function DashboardScreen({ navigation }: { navigation: { navigate: (s: string, p?: object) => void } }) {
   const { user } = useAuth();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const intl = intlLocale(locale);
   const [assigned, setAssigned] = useState<AssignedVehicle[]>([]);
   const [changesRequested, setChangesRequested] = useState<AssignedVehicle[]>([]);
   const [completed, setCompleted] = useState<CompletedVehicle[]>([]);
@@ -50,9 +52,9 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [fullName, setFullName] = useState<string | null>(null);
 
   // Pull every saved draft out of AsyncStorage. We scan all keys with
-  const [fullName, setFullName] = useState<string | null>(null);
   // the `xpc_inspection_draft:` prefix, parse them, and surface them
   // sorted newest-first.
   const loadDrafts = useCallback(async () => {
@@ -127,13 +129,13 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
   const load = useCallback(async () => {
     if (!user) return;
 
-    // Vehicles assigned to me, awaiting inspection.
-    const { data: pending } = await supabase
     // The greeting shows the inspector's name (it showed the e-mail address).
     // Read on every load, so a name changed on the Profile tab shows on return.
     const { data: me } = await supabase.from("profiles").select("full_name").eq("id", user.id).maybeSingle();
     setFullName((me as { full_name?: string | null } | null)?.full_name?.trim() || null);
 
+    // Vehicles assigned to me, awaiting inspection.
+    const { data: pending } = await supabase
       .from("vehicles")
       .select("*")
       .eq("inspector_id", user.id)
@@ -194,7 +196,7 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
   if (loading) return <Spinner label={t("dash.loading")} />;
 
   const formatDate = (iso: string | null | undefined): string =>
-    iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—";
+    iso ? new Date(iso).toLocaleDateString(intl, { day: "numeric", month: "short", year: "numeric" }) : "—";
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.bg }}>
@@ -301,7 +303,7 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
                     <View style={{ flex: 1 }}>
                       <Text style={styles.cardTitle}>{d.summary}</Text>
                       <View style={styles.cardMeta}>
-                        <Meta icon="time-outline">{t("dash.lastEdited", { when: formatRelative(d.ts, t) })}</Meta>
+                        <Meta icon="time-outline">{t("dash.lastEdited", { when: formatRelative(d.ts, t, intl) })}</Meta>
                         <Meta icon="layers-outline">{t("dash.stepN", { n: d.step })}</Meta>
                       </View>
                     </View>
@@ -359,7 +361,7 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
                       <Text style={styles.cardTitle}>{v.year} {v.make} {v.model}</Text>
                       <View style={styles.cardMeta}>
                         <Meta icon="barcode-outline">{v.vin}</Meta>
-                        <Meta icon="speedometer-outline">{formatKm(v.mileage_km)}</Meta>
+                        <Meta icon="speedometer-outline">{formatKm(v.mileage_km, intl)}</Meta>
                       </View>
                       <View style={styles.cardMeta}>
                         <Meta icon="location-outline">{v.location_city}</Meta>
@@ -464,7 +466,7 @@ function greetingKey(): string {
 
 // "5m ago", "2h ago", "yesterday", or absolute date for older entries —
 // localised through the passed-in t().
-function formatRelative(ts: number, t: TFunc): string {
+function formatRelative(ts: number, t: TFunc, intl: string): string {
   const ms = Date.now() - ts;
   const min = Math.floor(ms / 60_000);
   if (min < 1) return t("dash.justNow");
@@ -474,7 +476,7 @@ function formatRelative(ts: number, t: TFunc): string {
   const days = Math.floor(hr / 24);
   if (days === 1) return t("dash.yesterday");
   if (days < 7) return t("dash.daysAgo", { n: days });
-  return new Date(ts).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return new Date(ts).toLocaleDateString(intl, { day: "numeric", month: "short" });
 }
 
 const styles = StyleSheet.create({
