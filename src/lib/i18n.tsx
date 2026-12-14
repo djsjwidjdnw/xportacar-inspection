@@ -368,6 +368,8 @@ const en: Dict = {
   "submit.okResubmit":         "Re-submitted to the admin for review.",
   "submit.okSaved":            "Saved. Tap “Submit for Listing” on your dashboard to send it to the admin.",
   "submit.failed":             "Submit failed",
+  "submit.pendingUploadsTitle": "Some photos have not uploaded",
+  "submit.pendingUploadsBody": "{n} photo(s) could not be uploaded. Check the connection and press Submit again; nothing has been saved yet.",
   "submit.failedBody":         "Unknown error — check the browser console.",
   "submit.marketSpecReq":      "Market spec required",
   "submit.marketSpecReqBody":  "Select the market spec (regional variant) before submitting.",
@@ -799,6 +801,8 @@ const de: Dict = {
   "submit.okResubmit":         "Erneut zur Prüfung an den Admin gesendet.",
   "submit.okSaved":            "Gespeichert. Tippen Sie auf Ihrem Dashboard auf „Zur Listung einreichen“, um es an den Admin zu senden.",
   "submit.failed":             "Einreichen fehlgeschlagen",
+  "submit.pendingUploadsTitle": "Einige Fotos wurden nicht hochgeladen",
+  "submit.pendingUploadsBody": "{n} Foto(s) konnten nicht hochgeladen werden. Prüfen Sie die Verbindung und tippen Sie erneut auf Absenden; es wurde noch nichts gespeichert.",
   "submit.failedBody":         "Unbekannter Fehler – prüfen Sie die Browser-Konsole.",
   "submit.marketSpecReq":      "Marktversion erforderlich",
   "submit.marketSpecReqBody":  "Wählen Sie vor dem Absenden die Marktversion (regionale Variante).",
@@ -1223,6 +1227,8 @@ const fr: Dict = {
   "submit.okResubmit":         "Resoumise à l'admin pour révision.",
   "submit.okSaved":            "Enregistré. Touchez « Soumettre pour mise en vente » sur votre tableau de bord pour l'envoyer à l'admin.",
   "submit.failed":             "Échec de la soumission",
+  "submit.pendingUploadsTitle": "Certaines photos ne sont pas envoyées",
+  "submit.pendingUploadsBody": "{n} photo(s) n'ont pas pu être envoyées. Vérifiez la connexion et appuyez de nouveau sur Soumettre ; rien n'a encore été enregistré.",
   "submit.failedBody":         "Erreur inconnue — vérifiez la console du navigateur.",
   "submit.marketSpecReq":      "Spéc. marché requise",
   "submit.marketSpecReqBody":  "Sélectionnez la spécification marché (variante régionale) avant de soumettre.",
@@ -1647,6 +1653,8 @@ const ar: Dict = {
   "submit.okResubmit":         "أُعيد إرساله إلى المشرف للمراجعة.",
   "submit.okSaved":            "تم الحفظ. اضغط „إرسال للإدراج“ في لوحتك لإرساله إلى المشرف.",
   "submit.failed":             "فشل الإرسال",
+  "submit.pendingUploadsTitle": "لم يتم رفع بعض الصور",
+  "submit.pendingUploadsBody": "تعذّر رفع {n} صورة. تحقق من الاتصال ثم اضغط إرسال مرة أخرى؛ لم يُحفظ أي شيء بعد.",
   "submit.failedBody":         "خطأ غير معروف — تحقّق من وحدة تحكّم المتصفح.",
   "submit.marketSpecReq":      "مواصفات السوق مطلوبة",
   "submit.marketSpecReqBody":  "اختر مواصفات السوق (النسخة الإقليمية) قبل الإرسال.",
@@ -1829,6 +1837,13 @@ const I18nContext = createContext<I18nValue | null>(null);
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>("en");
   const [switching, setSwitching] = useState(false);
+  // Who is signed in (undefined until the first auth event), the current locale
+  // for the auth listener, and whether the language was picked while signed
+  // out (the sign-in screen's language pills) during this run.
+  const userIdRef = useRef<string | null | undefined>(undefined);
+  const localeRef = useRef<Locale>("en");
+  const pickedSignedOut = useRef(false);
+  localeRef.current = locale;
 
   // On mount: prefer the signed-in inspector's profile.language, fall back
   // to SecureStore (across sign-outs), then default to English. Always
@@ -1837,13 +1852,6 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     (async () => {
       let next: Locale | null = null;
       try {
-  // Who is signed in (undefined until the first auth event), the current locale
-  // for the auth listener, and whether the language was picked while signed
-  // out (the sign-in screen's language pills) during this run.
-  const userIdRef = useRef<string | null | undefined>(undefined);
-  const localeRef = useRef<Locale>("en");
-  const pickedSignedOut = useRef(false);
-  localeRef.current = locale;
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
           const { data } = await supabase
@@ -1871,6 +1879,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   // locale) and then reload via expo-updates. Without the reload the screen
   // stays mirrored when going RTL → LTR — that was the reported bug.
   const setLocale = useCallback(async (next: Locale) => {
+    if (userIdRef.current === null) pickedSignedOut.current = true;
     const shouldBeRtl = next === "ar";
     const directionChanged = I18nManager.isRTL !== shouldBeRtl;
 
@@ -1879,7 +1888,6 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
     if (!directionChanged) {
       void SecureStore.setItemAsync(STORE_KEY, next).catch(() => {});
-    if (userIdRef.current === null) pickedSignedOut.current = true;
       void persistLocaleToProfile(next);
       return;
     }
@@ -1896,14 +1904,6 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       setSwitching(false);
     }
   }, []);
-
-  const t = useCallback(
-    (key: string, values?: Record<string, string | number>): string => {
-      const dict = DICTS[locale] ?? en;
-      return format(dict[key] ?? en[key] ?? key, values);
-    },
-    [locale],
-  );
 
   // A real sign-in (signed out -> signed in, not the session restored at
   // launch): a language picked on the sign-in screen is saved to the profile,
@@ -1935,6 +1935,14 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     });
     return () => sub.subscription.unsubscribe();
   }, []);
+
+  const t = useCallback(
+    (key: string, values?: Record<string, string | number>): string => {
+      const dict = DICTS[locale] ?? en;
+      return format(dict[key] ?? en[key] ?? key, values);
+    },
+    [locale],
+  );
 
   return createElement(
     I18nContext.Provider,

@@ -1083,6 +1083,53 @@ export function InspectionWizardScreen({
     }));
   };
 
+  // ---- Pending uploads ----------------------------------------------
+  // A capture whose upload failed or never finished (taken while the network
+  // was down, say) keeps only its local file. Submit saves uploaded files
+  // only, so such a photo used to vanish from the inspection although it
+  // counted as taken. Retry every one of them; null = something still could
+  // not be uploaded (the inspector is told, nothing is saved).
+  const uploadPendingMedia = async () => {
+    let failed = 0;
+    const up = async (slotKey: string, uri: string, prefix: "photos" | "documents" | "other" | "damages", privateDoc = false) => {
+      try { return await uploadOne(slotKey, { uri }, prefix, privateDoc); } catch { failed++; return null; }
+    };
+    const nextPhotos = { ...photos };
+    for (const [slot, ph] of Object.entries(photos)) {
+      if (!ph.remote && ph.local) { const url = await up(slot, ph.local, "photos"); if (url) nextPhotos[slot] = { ...ph, remote: url }; }
+    }
+    const nextDocs = { ...docs };
+    for (const [slot, u] of Object.entries(docs)) {
+      if (u && !isRemote(u)) { const url = await up(slot, u, "documents", isDocumentSlot(slot, "document")); if (url) nextDocs[slot] = url; }
+    }
+    const nextOther: CapturedPhoto[] = [];
+    for (const [i, ph] of otherPhotos.entries()) {
+      if (!ph.remote && ph.local) { const url = await up(`other-retry-${i}`, ph.local, "other"); nextOther.push(url ? { ...ph, remote: url } : ph); }
+      else nextOther.push(ph);
+    }
+    let nextThickness = paintThickness;
+    if (paintThickness && !paintThickness.remote && paintThickness.local) {
+      const url = await up("paint_thickness", paintThickness.local, "photos");
+      if (url) nextThickness = { ...paintThickness, remote: url };
+    }
+    const nextDamages = { ...damages };
+    for (const [panel, d] of Object.entries(damages)) {
+      if (d.photoUrl && !isRemote(d.photoUrl)) { const url = await up(panel, d.photoUrl, "damages"); if (url) nextDamages[panel] = { ...d, photoUrl: url }; }
+    }
+    const nextPaint = { ...paintReadings };
+    for (const [panel, r] of Object.entries(paintReadings)) {
+      if (r.photoUrl && !isRemote(r.photoUrl)) { const url = await up(`paint_${panel}`, r.photoUrl, "photos"); if (url) nextPaint[panel] = { ...r, photoUrl: url }; }
+    }
+    // Show every upload that did succeed, even if another one failed.
+    setPhotos(nextPhotos); setDocs(nextDocs); setOtherPhotos(nextOther);
+    setPaintThickness(nextThickness); setDamages(nextDamages); setPaintReadings(nextPaint);
+    if (failed > 0) {
+      notify(t("submit.pendingUploadsTitle"), t("submit.pendingUploadsBody", { n: failed }));
+      return null;
+    }
+    return { photos: nextPhotos, docs: nextDocs, otherPhotos: nextOther, paintThickness: nextThickness, damages: nextDamages, paintReadings: nextPaint };
+  };
+
   // ---- Submit -------------------------------------------------------
   const submit = async () => {
     if (!user) { notify(t("submit.signInRequired"), t("submit.signInRequiredBody")); return; }
@@ -1130,6 +1177,11 @@ export function InspectionWizardScreen({
     }
     setSubmitting(true);
     try {
+      // Upload what is still only on the phone first; the rows below are built
+      // from these (fresh) values, never from a capture that isn't uploaded.
+      const fresh = await uploadPendingMedia();
+      if (!fresh) return;
+      const { photos, docs, otherPhotos, paintThickness, damages, paintReadings } = fresh;
       let vehicleId = vehicle.id;
 
       // Re-submitting a vehicle the admin sent back goes straight to
