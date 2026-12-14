@@ -149,13 +149,18 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
       .order("updated_at", { ascending: false });
 
     // Vehicles I've already inspected/submitted — pull photo count alongside
-    // via the PostgREST aggregate (`vehicle_photos(count)`).
+    // via the PostgREST aggregate (`vehicle_photos(count)`). Every status after
+    // the inspection counts: a car used to drop off this list (and the
+    // "Completed" total) once it went past "sold" into payment and delivery.
     const { data: done } = await supabase
       .from("vehicles")
       .select("*, vehicle_photos(count)")
       .eq("inspector_id", user.id)
-      .in("status", ["inspected", "pending_review", "listed", "in_auction", "sold"])
-      .order("inspection_date", { ascending: false })
+      .in("status", [
+        "inspected", "pending_review", "listed", "in_auction", "sold",
+        "payment_pending", "paid", "collected", "picked_up", "shipped", "in_transit", "delivered",
+      ])
+      .order("inspection_date", { ascending: false, nullsFirst: false })
       .limit(20);
 
     setAssigned((pending as AssignedVehicle[]) ?? []);
