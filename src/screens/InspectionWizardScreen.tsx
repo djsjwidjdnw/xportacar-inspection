@@ -1408,7 +1408,7 @@ export function InspectionWizardScreen({
       // No password fields here: only a small margin above the keyboard.
       margin={8}
     >
-      <Stepper step={step} t={t} />
+      <Stepper step={step} t={t} incomplete={[...(allPhotosCaptured ? [] : [2]), ...(allPaintComplete ? [] : [4])]} />
 
       {viewMode && (
         <View style={styles.viewBanner}>
@@ -2225,7 +2225,10 @@ export function InspectionWizardScreen({
   );
 }
 
-function Stepper({ step, t }: { step: number; t: TFunc }) {
+// A step is ticked only once it is behind the inspector AND complete. Steps in
+// `incomplete` (photos, paint: what submit requires) keep their number on an
+// orange ring when passed, so the stepper never shows "done" for 0 of 30 photos.
+function Stepper({ step, t, incomplete }: { step: number; t: TFunc; incomplete: number[] }) {
   const pct = ((step - 1) / (STEPS.length - 1)) * 100;
   return (
     <View style={styles.stepperWrap}>
@@ -2234,7 +2237,9 @@ function Stepper({ step, t }: { step: number; t: TFunc }) {
       </View>
       <View style={styles.stepperDots}>
         {STEPS.map((s) => {
-          const done = s.n < step;
+          const passed = s.n < step;
+          const open = passed && incomplete.includes(s.n);
+          const done = passed && !open;
           const active = s.n === step;
           return (
             <View key={s.n} style={styles.stepperItem}>
@@ -2242,12 +2247,13 @@ function Stepper({ step, t }: { step: number; t: TFunc }) {
                 style={[
                   styles.stepDot,
                   (done || active) && { backgroundColor: theme.colors.brand, borderColor: theme.colors.brand },
+                  open && { backgroundColor: theme.colors.warningBg, borderColor: theme.colors.warning },
                 ]}
               >
                 {done ? (
                   <Icon name="checkmark" size={14} color={theme.colors.white} />
                 ) : (
-                  <Text style={[styles.stepDotText, active && { color: theme.colors.white }]}>{s.n}</Text>
+                  <Text style={[styles.stepDotText, active && { color: theme.colors.white }, open && { color: theme.colors.warning }]}>{s.n}</Text>
                 )}
               </View>
               <Text style={[styles.stepLabel, active && { color: theme.colors.brand, fontWeight: "800" }]}>{t(s.tkey)}</Text>
