@@ -1096,7 +1096,8 @@ export function InspectionWizardScreen({
     };
     const nextPhotos = { ...photos };
     for (const [slot, ph] of Object.entries(photos)) {
-      if (!ph.remote && ph.local) { const url = await up(slot, ph.local, "photos"); if (url) nextPhotos[slot] = { ...ph, remote: url }; }
+      // Same privacy as takePhoto: the door-jamb VIN / registration slots go to the private bucket.
+      if (!ph.remote && ph.local) { const url = await up(slot, ph.local, "photos", isDocumentSlot(slot, "photo")); if (url) nextPhotos[slot] = { ...ph, remote: url }; }
     }
     const nextDocs = { ...docs };
     for (const [slot, u] of Object.entries(docs)) {
