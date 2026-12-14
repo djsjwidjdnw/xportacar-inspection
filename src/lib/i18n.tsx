@@ -239,6 +239,7 @@ const en: Dict = {
   // Wizard chrome
   "wiz.stepOf":          "Step {n} of {total}",
   "wiz.viewing":         "Viewing inspection (read-only).",
+  "wiz.viewingLocked": "Read-only: this car is already listed or sold. Ask an admin for changes.",
   "wiz.resumed":         "Resumed draft inspection from earlier session.",
   "wiz.discardDraftQ":   "Discard draft?",
   "wiz.discardDraftBody":"Clear the auto-saved fields and start fresh?",
@@ -681,6 +682,7 @@ const de: Dict = {
 
   "wiz.stepOf":          "Schritt {n} von {total}",
   "wiz.viewing":         "Inspektion ansehen (schreibgeschützt).",
+  "wiz.viewingLocked": "Nur Ansicht: Dieses Fahrzeug ist bereits gelistet oder verkauft. Änderungen über einen Admin.",
   "wiz.resumed":         "Entwurf der Inspektion aus einer früheren Sitzung fortgesetzt.",
   "wiz.discardDraftQ":   "Entwurf verwerfen?",
   "wiz.discardDraftBody":"Die automatisch gespeicherten Felder leeren und neu beginnen?",
@@ -1107,6 +1109,7 @@ const fr: Dict = {
 
   "wiz.stepOf":          "Étape {n} sur {total}",
   "wiz.viewing":         "Consultation de l'inspection (lecture seule).",
+  "wiz.viewingLocked": "Lecture seule : ce véhicule est déjà en vente ou vendu. Demandez les modifications à un admin.",
   "wiz.resumed":         "Brouillon d'inspection repris d'une session précédente.",
   "wiz.discardDraftQ":   "Abandonner le brouillon ?",
   "wiz.discardDraftBody":"Effacer les champs enregistrés automatiquement et recommencer ?",
@@ -1533,6 +1536,7 @@ const ar: Dict = {
 
   "wiz.stepOf":          "الخطوة {n} من {total}",
   "wiz.viewing":         "عرض الفحص (للقراءة فقط).",
+  "wiz.viewingLocked": "للعرض فقط: هذه المركبة معروضة أو مباعة بالفعل. اطلب التعديلات من المسؤول.",
   "wiz.resumed":         "تمت متابعة مسودة الفحص من جلسة سابقة.",
   "wiz.discardDraftQ":   "تجاهل المسودة؟",
   "wiz.discardDraftBody":"مسح الحقول المحفوظة تلقائيًا والبدء من جديد؟",

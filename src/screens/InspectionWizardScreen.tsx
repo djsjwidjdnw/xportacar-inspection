@@ -355,6 +355,8 @@ const EMPTY_PAINT_READING: PaintReading = { microns: "", photoUrl: null, notes: 
 const STORAGE_BUCKET = "vehicle-photos";
 // Seller documents (category "documents": the Documents step and the
 // door-jamb VIN / registration photo slots) go to the PRIVATE bucket.
+const EDITABLE_STATUSES: string[] = ["draft", "inspection_scheduled", "inspected", "pending_review", "changes_requested"];
+
 const isDocumentSlot = (slotKey: string, kind: UploadKind) =>
   kind === "document" || (kind === "photo" && PHOTO_SLOT_BY_KEY[slotKey]?.category === "documents");
 
@@ -1422,6 +1424,12 @@ export function InspectionWizardScreen({
 
   if (loading) return <Spinner label={t("wiz.loadingVehicle")} />;
 
+  // Inspectors may change a car only while its inspection is open — the same
+  // statuses as the database's inspector_can_edit_vehicle(). Edit used to be
+  // offered on listed and sold cars, and saving failed with a raw
+  // row-level-security error.
+  const editable = !vehicle.status || EDITABLE_STATUSES.includes(vehicle.status);
+
   const currentStep = STEPS.find((s) => s.n === step)!;
   // Every one of the TOTAL_PHOTO_SLOTS slots is mandatory before submit. A slot
   // counts as captured the moment its local URI lands (upload may still be in
@@ -1467,15 +1475,17 @@ export function InspectionWizardScreen({
         <View style={styles.viewBanner}>
           <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Icon name="eye-outline" size={16} color={theme.colors.brand} />
-            <Text style={styles.viewBannerText}>{t("wiz.viewing")}</Text>
+            <Text style={styles.viewBannerText}>{t(editable ? "wiz.viewing" : "wiz.viewingLocked")}</Text>
           </View>
-          <Pressable
-            onPress={() => setViewMode(false)}
-            style={({ pressed }) => [styles.editBtn, pressed && { opacity: 0.92 }]}
-          >
-            <Icon name="create-outline" size={14} color={theme.colors.white} />
-            <Text style={styles.editBtnText}>{t("common.edit")}</Text>
-          </Pressable>
+          {editable && (
+            <Pressable
+              onPress={() => setViewMode(false)}
+              style={({ pressed }) => [styles.editBtn, pressed && { opacity: 0.92 }]}
+            >
+              <Icon name="create-outline" size={14} color={theme.colors.white} />
+              <Text style={styles.editBtnText}>{t("common.edit")}</Text>
+            </Pressable>
+          )}
         </View>
       )}
 
