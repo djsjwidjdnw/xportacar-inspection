@@ -2338,7 +2338,8 @@ function SummaryCard({ icon, value, label, complete }: { icon: string; value: st
     <View style={styles.summaryItem}>
       <Icon name={icon} size={18} color={complete ? theme.colors.success : theme.colors.textMuted} />
       <Text style={[styles.summaryNum, complete && { color: theme.colors.success }]}>{value}</Text>
-      <Text style={styles.summaryLabel}>{label}</Text>
+      {/* One line, shrunk to fit: "DOMMAGES" broke mid-word on a 5.5" phone. */}
+      <Text style={styles.summaryLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{label}</Text>
     </View>
   );
 }
