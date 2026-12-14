@@ -13,7 +13,7 @@
 // captions) and outbound admin notifications stay canonical English so
 // the web/admin/buyer apps keep reading a single stable language.
 
-import { createContext, createElement, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { I18nManager } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import * as Updates from "expo-updates";
@@ -1837,6 +1837,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     (async () => {
       let next: Locale | null = null;
       try {
+  // Who is signed in (undefined until the first auth event), the current locale
+  // for the auth listener, and whether the language was picked while signed
+  // out (the sign-in screen's language pills) during this run.
+  const userIdRef = useRef<string | null | undefined>(undefined);
+  const localeRef = useRef<Locale>("en");
+  const pickedSignedOut = useRef(false);
+  localeRef.current = locale;
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
           const { data } = await supabase
@@ -1872,6 +1879,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
     if (!directionChanged) {
       void SecureStore.setItemAsync(STORE_KEY, next).catch(() => {});
+    if (userIdRef.current === null) pickedSignedOut.current = true;
       void persistLocaleToProfile(next);
       return;
     }
@@ -1896,6 +1904,37 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     },
     [locale],
   );
+
+  // A real sign-in (signed out -> signed in, not the session restored at
+  // launch): a language picked on the sign-in screen is saved to the profile,
+  // so it survives the next launch and e-mails/notifications use it; without
+  // such a pick the profile's language is adopted right away instead of at
+  // the next launch.
+  const setLocaleRef = useRef(setLocale);
+  setLocaleRef.current = setLocale;
+  useEffect(() => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      const uid = session?.user?.id ?? null;
+      const prev = userIdRef.current;
+      userIdRef.current = uid;
+      if (event !== "SIGNED_IN" || prev !== null || !uid) return;
+      if (pickedSignedOut.current) {
+        pickedSignedOut.current = false;
+        setTimeout(() => { void persistLocaleToProfile(localeRef.current); }, 0);
+        return;
+      }
+      setTimeout(() => {
+        void (async () => {
+          try {
+            const { data } = await supabase.from("profiles").select("language").eq("id", uid).single();
+            const l = (data as { language?: string } | null)?.language;
+            if (l && SUPPORTED.includes(l as Locale) && l !== localeRef.current) await setLocaleRef.current(l as Locale);
+          } catch { /* offline: keep the current language */ }
+        })();
+      }, 0);
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
 
   return createElement(
     I18nContext.Provider,
