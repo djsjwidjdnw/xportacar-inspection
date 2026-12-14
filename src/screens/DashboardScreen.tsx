@@ -52,6 +52,7 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
   const [submittingId, setSubmittingId] = useState<string | null>(null);
 
   // Pull every saved draft out of AsyncStorage. We scan all keys with
+  const [fullName, setFullName] = useState<string | null>(null);
   // the `xpc_inspection_draft:` prefix, parse them, and surface them
   // sorted newest-first.
   const loadDrafts = useCallback(async () => {
@@ -128,6 +129,11 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
 
     // Vehicles assigned to me, awaiting inspection.
     const { data: pending } = await supabase
+    // The greeting shows the inspector's name (it showed the e-mail address).
+    // Read on every load, so a name changed on the Profile tab shows on return.
+    const { data: me } = await supabase.from("profiles").select("full_name").eq("id", user.id).maybeSingle();
+    setFullName((me as { full_name?: string | null } | null)?.full_name?.trim() || null);
+
       .from("vehicles")
       .select("*")
       .eq("inspector_id", user.id)
@@ -213,7 +219,7 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
                 <View style={{ flex: 1 }}>
                   <Text style={styles.heroEyebrow}>{t("dash.portal")}</Text>
                   <Text style={styles.heroTitle}>{t(greetingKey())}</Text>
-                  <Text style={styles.heroSub}>{user?.email}</Text>
+                  <Text style={styles.heroSub} numberOfLines={1}>{fullName ?? user?.email}</Text>
                 </View>
               </View>
 
