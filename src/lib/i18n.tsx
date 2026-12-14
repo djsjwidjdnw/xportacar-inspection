@@ -765,7 +765,7 @@ const de: Dict = {
   "docs.tip":                 "Erfassen Sie jedes Dokument mit der Kamera. Achten Sie darauf, dass der Text lesbar ist.",
   "docs.slot.registration":   "Zulassung",
   "docs.slot.service_book":   "Serviceheft",
-  "docs.slot.insurance":      "Versicherungsunterlagen",
+  "docs.slot.insurance":      "Versicherung",
 
   "review.vehicle":       "Fahrzeug",
   "review.startingPrice": "Preisvorschlag",
