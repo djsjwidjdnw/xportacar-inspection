@@ -4,6 +4,7 @@ import {
   Pressable, ScrollView, StyleSheet, Text, TextInput, View, Modal,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import { useFocusEffect } from "@react-navigation/native";
 import { Icon } from "../components/Icon";
 
 import { Spinner } from "../components/Spinner";
@@ -72,6 +73,12 @@ export function ProfileScreen() {
     if (!user) { setLoading(false); return; }
     void loadProfile().finally(() => setLoading(false));
   }, [user, loadProfile]);
+
+  // Opened offline, the form stays empty: load it again whenever the tab is
+  // shown until it has loaded (it stayed empty after the connection came back).
+  useFocusEffect(useCallback(() => {
+    if (user && !profile) void loadProfile();
+  }, [user, profile, loadProfile]));
 
   const save = async () => {
     if (!user || saving) return;
