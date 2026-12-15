@@ -14,7 +14,7 @@ import { Button } from "../components/Button";
 import { Spinner } from "../components/Spinner";
 import { supabase } from "../lib/supabase";
 import { theme, formatKm } from "../lib/theme";
-import { confirmAsync } from "../lib/ui";
+import { confirmAsync, notifyPermissionOff } from "../lib/ui";
 import { catalogTrims } from "../lib/trimCatalog";
 import { useAuth } from "../lib/auth";
 import { useTranslation, panelLabelKey } from "../lib/i18n";
@@ -1070,7 +1070,9 @@ export function InspectionWizardScreen({
     } else {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
-        notify(t("submit.cameraOff"), t("submit.cameraOffBody"));
+        // With a shortcut to the phone's Settings (W-7): after a refusal the
+        // app can't ask again by itself.
+        notifyPermissionOff(t("submit.cameraOff"), t("submit.cameraOffBody"), t("submit.openSettings"), t("common.cancel"));
         return;
       }
       const result = await ImagePicker.launchCameraAsync({

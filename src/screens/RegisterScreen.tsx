@@ -11,6 +11,7 @@ import { KeyboardAwareScroll } from "../components/KeyboardAwareScroll";
 import { supabase } from "../lib/supabase";
 import { theme } from "../lib/theme";
 import { useTranslation } from "../lib/i18n";
+import { notifyPermissionOff } from "../lib/ui";
 
 // Web origin for the admin notification webhook. Ships inside the OTA manifest
 // (expo.extra), so it stays OTA-updatable without a native rebuild.
@@ -55,7 +56,9 @@ export function RegisterScreen({
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert(t("submit.cameraOff"), t("submit.cameraOffBody"));
+        // This is the photo library, not the camera (it used to say "Camera
+        // disabled"), with a shortcut to the phone's Settings (W-7).
+        notifyPermissionOff(t("submit.photosOff"), t("submit.photosOffBody"), t("submit.openSettings"), t("common.cancel"));
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
