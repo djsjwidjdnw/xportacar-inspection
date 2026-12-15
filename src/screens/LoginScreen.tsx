@@ -99,7 +99,7 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (s: string
               keyboardType="email-address"
               placeholderTextColor={theme.colors.textLight}
               style={styles.input}
-              placeholder="inspector@xportacar.com"
+              placeholder="you@company.com"
             />
           </View>
         </View>
@@ -188,7 +188,7 @@ export function LoginScreen({ navigation }: { navigation: { navigate: (s: string
                 editable={!resetSending}
                 placeholderTextColor={theme.colors.textLight}
                 style={styles.input}
-                placeholder="inspector@xportacar.com"
+                placeholder="you@company.com"
               />
             </View>
 

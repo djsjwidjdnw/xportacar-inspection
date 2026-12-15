@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View, Modal,
@@ -12,6 +12,7 @@ import { supabase } from "../lib/supabase";
 import { theme } from "../lib/theme";
 import { notify } from "../lib/ui";
 import { useTranslation, SUPPORTED, LANG_LABELS, type Locale } from "../lib/i18n";
+import { errorText } from "../lib/errorText";
 import { appVersionLabel } from "../lib/appVersion";
 import type { ProfileRow } from "../lib/types";
 import { KeyboardAvoider } from "../components/KeyboardAwareScroll";
@@ -41,6 +42,8 @@ export function ProfileScreen() {
   // Change-password modal (lifted from the Dashboard hero).
   const [pwOpen, setPwOpen] = useState(false);
   const [pwCurrent, setPwCurrent] = useState("");
+  const pwNewRef = useRef<TextInput>(null);
+  const pwConfirmRef = useRef<TextInput>(null);
   const [pwNew, setPwNew] = useState("");
   const [pwConfirm, setPwConfirm] = useState("");
   const [pwShowCurrent, setPwShowCurrent] = useState(false);
@@ -48,32 +51,53 @@ export function ProfileScreen() {
   const [pwShowConfirm, setPwShowConfirm] = useState(false);
   const [pwSaving, setPwSaving] = useState(false);
 
+  // The stored profile. A load that fails (offline) leaves the profile unset;
+  // with fill=false the form keeps what is typed in it.
+  const loadProfile = useCallback(async (fill = true): Promise<ProfileRow | null> => {
+    if (!user) return null;
+    const { data } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
+    const p = data as ProfileRow | null;
+    if (!p) return null;
+    setProfile(p);
+    if (fill) {
+      setFullName(p.full_name ?? "");
+      setCompany(p.company_name ?? "");
+      setCountry(p.country ?? "");
+      setPhone(p.phone ?? "");
+    }
+    return p;
+  }, [user]);
+
   useEffect(() => {
     if (!user) { setLoading(false); return; }
-    let active = true;
-    (async () => {
-      const { data } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
-      if (!active) return;
-      const p = data as ProfileRow | null;
-      setProfile(p);
-      setFullName(p?.full_name ?? "");
-      setCompany(p?.company_name ?? "");
-      setCountry(p?.country ?? "");
-      setPhone(p?.phone ?? "");
-      setLoading(false);
-    })();
-    return () => { active = false; };
-  }, [user]);
+    void loadProfile().finally(() => setLoading(false));
+  }, [user, loadProfile]);
 
   const save = async () => {
     if (!user || saving) return;
     setSaving(true);
-    const { error } = await supabase
-      .from("profiles")
-      .update({ full_name: fullName.trim() || null, company_name: company.trim() || null, country: country.trim() || null, phone: phone.trim() || null })
-      .eq("id", user.id);
+    const values = {
+      full_name: fullName.trim() || null, company_name: company.trim() || null,
+      country: country.trim() || null, phone: phone.trim() || null,
+    };
+    if (!profile) {
+      // Opened offline, so the form was never filled from the stored profile:
+      // load it now and save only what was typed (an empty field keeps its
+      // stored value). Saving the empty form used to wipe the profile.
+      const p = await loadProfile(false);
+      if (!p) { setSaving(false); notify(t("profile.saveFailed"), t("authErr.network")); return; }
+      values.full_name = values.full_name ?? p.full_name ?? null;
+      values.company_name = values.company_name ?? p.company_name ?? null;
+      values.country = values.country ?? p.country ?? null;
+      values.phone = values.phone ?? p.phone ?? null;
+      setFullName(values.full_name ?? ""); setCompany(values.company_name ?? "");
+      setCountry(values.country ?? ""); setPhone(values.phone ?? "");
+    }
+    const { error } = await supabase.from("profiles").update(values).eq("id", user.id);
     setSaving(false);
-    notify(t("profile.section"), error ? t("pw.changeFailed") : t("profile.saved"));
+    // A failed save used to say "Couldn't change your password".
+    if (error) notify(t("profile.saveFailed"), errorText(error, t, "profile.saveFailedBody"));
+    else notify(t("profile.section"), t("profile.saved"));
   };
 
   const openChangePw = () => {
@@ -160,7 +184,8 @@ export function ProfileScreen() {
           <View style={styles.tagRow}>
             <View style={styles.roleTag}>
               <Icon name="person-outline" size={12} color={theme.colors.white} />
-              <Text style={styles.roleTagText}>{profile?.role ?? "inspector"}</Text>
+              {/* In the app language (it printed the raw role, "Inspector", everywhere). */}
+              <Text style={styles.roleTagText}>{(() => { const r = profile?.role ?? "inspector"; const k = `profile.role_${r}`; const s = t(k); return s === k ? r : s; })()}</Text>
             </View>
           </View>
         </LinearGradient>
@@ -295,10 +320,13 @@ export function ProfileScreen() {
               </Pressable>
             </View>
 
-            <PwField label={t("pw.current")} value={pwCurrent} onChangeText={setPwCurrent} show={pwShowCurrent} onToggleShow={() => setPwShowCurrent((v) => !v)} editable={!pwSaving} />
-            <PwField label={t("pw.new")} value={pwNew} onChangeText={setPwNew} show={pwShowNew} onToggleShow={() => setPwShowNew((v) => !v)} editable={!pwSaving} />
+            <PwField label={t("pw.current")} value={pwCurrent} onChangeText={setPwCurrent} show={pwShowCurrent} onToggleShow={() => setPwShowCurrent((v) => !v)} editable={!pwSaving}
+              returnKeyType="next" onSubmitEditing={() => pwNewRef.current?.focus()} />
+            <PwField label={t("pw.new")} value={pwNew} onChangeText={setPwNew} show={pwShowNew} onToggleShow={() => setPwShowNew((v) => !v)} editable={!pwSaving}
+              inputRef={pwNewRef} returnKeyType="next" onSubmitEditing={() => pwConfirmRef.current?.focus()} />
             <Text style={styles.pwHint}>{t("pw.min8")}</Text>
-            <PwField label={t("pw.confirm")} value={pwConfirm} onChangeText={setPwConfirm} show={pwShowConfirm} onToggleShow={() => setPwShowConfirm((v) => !v)} editable={!pwSaving} />
+            <PwField label={t("pw.confirm")} value={pwConfirm} onChangeText={setPwConfirm} show={pwShowConfirm} onToggleShow={() => setPwShowConfirm((v) => !v)} editable={!pwSaving}
+              inputRef={pwConfirmRef} returnKeyType="go" onSubmitEditing={() => { if (!pwSaving) void changePassword(); }} />
 
             <Pressable onPress={changePassword} disabled={pwSaving} style={({ pressed }) => [styles.pwSaveBtn, pwSaving && { opacity: 0.6 }, pressed && { opacity: 0.9 }]}>
               {pwSaving && <ActivityIndicator size="small" color={theme.colors.white} />}
@@ -341,23 +369,29 @@ function Bullet({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Labelled password input with a show/hide eye — used three times.
+// Labelled password input with a show/hide eye — used three times. The keyboard's
+// Next walks current → new → confirm and Go saves (same as the buyer app, B-43).
 function PwField({
-  label, value, onChangeText, show, onToggleShow, editable,
+  label, value, onChangeText, show, onToggleShow, editable, inputRef, returnKeyType, onSubmitEditing,
 }: {
   label: string; value: string; onChangeText: (v: string) => void;
   show: boolean; onToggleShow: () => void; editable: boolean;
+  inputRef?: React.Ref<TextInput>; returnKeyType: "next" | "go"; onSubmitEditing: () => void;
 }) {
   return (
     <View>
       <Text style={styles.pwLabel}>{label}</Text>
       <View style={styles.pwInputWrap}>
         <TextInput
+          ref={inputRef}
           value={value}
           onChangeText={onChangeText}
           secureTextEntry={!show}
           autoCapitalize="none"
           autoCorrect={false}
+          returnKeyType={returnKeyType}
+          submitBehavior={returnKeyType === "next" ? "submit" : "blurAndSubmit"}
+          onSubmitEditing={onSubmitEditing}
           editable={editable}
           placeholderTextColor={theme.colors.textLight}
           style={styles.pwInput}

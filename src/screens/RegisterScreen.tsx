@@ -205,7 +205,7 @@ export function RegisterScreen({
             keyboardType="email-address"
             placeholderTextColor={theme.colors.textLight}
             style={styles.input}
-            placeholder="inspector@xportacar.com"
+            placeholder="you@company.com"
           />
         </View>
       </View>

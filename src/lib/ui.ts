@@ -14,11 +14,16 @@ export function notify(title: string, message?: string) {
   Alert.alert(title, message);
 }
 
-/** Resolves true if the user confirms, false otherwise. Works on web + native. */
+/**
+ * Resolves true if the user confirms, false otherwise. Works on web + native.
+ * Both button labels come from the caller, translated (the cancel button
+ * used to say "Cancel" in every language).
+ */
 export function confirmAsync(
   title: string,
-  message?: string,
-  confirmLabel = "Confirm",
+  message: string | undefined,
+  confirmLabel: string,
+  cancelLabel: string,
   destructive = false,
 ): Promise<boolean> {
   if (Platform.OS === "web") {
@@ -31,7 +36,7 @@ export function confirmAsync(
   }
   return new Promise((resolve) => {
     Alert.alert(title, message, [
-      { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+      { text: cancelLabel, style: "cancel", onPress: () => resolve(false) },
       { text: confirmLabel, style: destructive ? "destructive" : "default", onPress: () => resolve(true) },
     ]);
   });

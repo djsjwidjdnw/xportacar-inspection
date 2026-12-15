@@ -14,6 +14,7 @@ import { useAuth } from "../lib/auth";
 import { supabase } from "../lib/supabase";
 import { theme, formatKm } from "../lib/theme";
 import { confirmAsync, notify } from "../lib/ui";
+import { errorText } from "../lib/errorText";
 import { useTranslation } from "../lib/i18n";
 import { intlLocale } from "../lib/intl";
 import type { VehicleRow } from "../lib/types";
@@ -51,6 +52,8 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
   const [drafts, setDrafts] = useState<DraftRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  // The last refresh failed (offline): the lists are the last ones loaded.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [fullName, setFullName] = useState<string | null>(null);
 
@@ -95,30 +98,21 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
 
   // Delete a draft with a (web-safe) confirm. "This cannot be undone."
   const deleteDraft = async (key: string) => {
-    const ok = await confirmAsync(t("dash.deleteDraftQ"), t("dash.deleteDraftBody"), t("common.delete"), true);
+    const ok = await confirmAsync(t("dash.deleteDraftQ"), t("dash.deleteDraftBody"), t("common.delete"), t("common.cancel"), true);
     if (ok) await discardDraft(key);
   };
 
   // Submit an already-inspected vehicle to the admin team for review/listing.
   const submitForListing = async (vehicleId: string, summary: string) => {
-    const ok = await confirmAsync(t("dash.submitQ"), t("dash.submitBody", { summary }), t("common.submit"));
+    const ok = await confirmAsync(t("dash.submitQ"), t("dash.submitBody", { summary }), t("common.submit"), t("common.cancel"));
     if (!ok) return;
     setSubmittingId(vehicleId);
     try {
       const { error } = await supabase.from("vehicles").update({ status: "pending_review" }).eq("id", vehicleId);
-      if (error) { notify(t("dash.submitErr"), error.message); return; }
-      // Best-effort: notify the admins that a vehicle is ready for review.
-      try {
-        const { data: admins } = await supabase.from("profiles").select("id").in("role", ["admin", "superadmin"]);
-        const rows = (admins ?? []) as { id: string }[];
-        if (rows.length) {
-          await supabase.from("notifications").insert(rows.map((a) => ({
-            user_id: a.id, type: "status_update",
-            title: "Vehicle ready for listing", body: `${summary} was submitted for listing.`,
-            data: { vehicle_id: vehicleId },
-          })));
-        }
-      } catch { /* notifications are best-effort */ }
+      if (error) { notify(t("dash.submitErr"), errorText(error, t, "dash.submitErrBody")); return; }
+      // The admins' "Vehicle ready for listing" notice is written server-side by
+      // trigger trg_vehicles_notify_submitted (web migration 033); the on-device
+      // insert that used to be here has been refused by RLS since then.
       notify(t("dash.submitOk"), t("dash.submitOkBody"));
       await load();
     } finally {
@@ -131,11 +125,11 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
 
     // The greeting shows the inspector's name (it showed the e-mail address).
     // Read on every load, so a name changed on the Profile tab shows on return.
-    const { data: me } = await supabase.from("profiles").select("full_name").eq("id", user.id).maybeSingle();
-    setFullName((me as { full_name?: string | null } | null)?.full_name?.trim() || null);
+    const { data: me, error: meErr } = await supabase.from("profiles").select("full_name").eq("id", user.id).maybeSingle();
+    if (!meErr) setFullName((me as { full_name?: string | null } | null)?.full_name?.trim() || null);
 
     // Vehicles assigned to me, awaiting inspection.
-    const { data: pending } = await supabase
+    const { data: pending, error: pendingErr } = await supabase
       .from("vehicles")
       .select("*")
       .eq("inspector_id", user.id)
@@ -143,7 +137,7 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
       .order("created_at", { ascending: false });
 
     // Vehicles the admin sent back with change requests.
-    const { data: changes } = await supabase
+    const { data: changes, error: changesErr } = await supabase
       .from("vehicles")
       .select("*")
       .eq("inspector_id", user.id)
@@ -154,7 +148,7 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
     // via the PostgREST aggregate (`vehicle_photos(count)`). Every status after
     // the inspection counts: a car used to drop off this list (and the
     // "Completed" total) once it went past "sold" into payment and delivery.
-    const { data: done } = await supabase
+    const { data: done, error: doneErr } = await supabase
       .from("vehicles")
       .select("*, vehicle_photos(count)")
       .eq("inspector_id", user.id)
@@ -165,12 +159,18 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
       .order("inspection_date", { ascending: false, nullsFirst: false })
       .limit(20);
 
-    setAssigned((pending as AssignedVehicle[]) ?? []);
-    setChangesRequested((changes as AssignedVehicle[]) ?? []);
-    setCompleted(((done ?? []) as (AssignedVehicle & { vehicle_photos: { count: number }[] })[]).map((v) => ({
-      ...v,
-      photo_count: Array.isArray(v.vehicle_photos) ? (v.vehicle_photos[0]?.count ?? 0) : 0,
-    })));
+    // A refresh that fails (offline, timeout) keeps the last lists on screen,
+    // with a note: the assigned inspections used to vanish ("No vehicles
+    // assigned") whenever the dashboard was shown without a connection.
+    setLoadFailed(!!(meErr || pendingErr || changesErr || doneErr));
+    if (!pendingErr) setAssigned((pending as AssignedVehicle[]) ?? []);
+    if (!changesErr) setChangesRequested((changes as AssignedVehicle[]) ?? []);
+    if (!doneErr) {
+      setCompleted(((done ?? []) as (AssignedVehicle & { vehicle_photos: { count: number }[] })[]).map((v) => ({
+        ...v,
+        photo_count: Array.isArray(v.vehicle_photos) ? (v.vehicle_photos[0]?.count ?? 0) : 0,
+      })));
+    }
 
     await loadDrafts();
   }, [user, loadDrafts]);
@@ -236,6 +236,13 @@ export function DashboardScreen({ navigation }: { navigation: { navigate: (s: st
                 <Stat label={t("dash.completed")} value={completed.length} icon="checkmark-done-outline" />
               </View>
             </LinearGradient>
+
+            {loadFailed && (
+              <View style={styles.offlineNote}>
+                <Icon name="warning-outline" size={16} color={theme.colors.warning} />
+                <Text style={styles.offlineNoteText}>{t("dash.offlineNote")}</Text>
+              </View>
+            )}
 
             {/* New inspection CTA */}
             <Pressable
@@ -516,6 +523,12 @@ const styles = StyleSheet.create({
   ctaSub: { color: "rgba(255,255,255,0.8)", fontSize: 11, marginTop: 2 },
 
   sectionHeader: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 10, paddingHorizontal: 2 },
+  offlineNote: {
+    flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 12,
+    paddingVertical: 10, paddingHorizontal: 12, borderRadius: 12,
+    backgroundColor: theme.colors.warningBg, borderWidth: 1, borderColor: "#fedf89",
+  },
+  offlineNoteText: { flex: 1, fontSize: 13, fontWeight: "600", color: theme.colors.warning },
   sectionTitle: { fontSize: 11, fontWeight: "800", color: theme.colors.textLight, textTransform: "uppercase", letterSpacing: 0.6 },
   countPill: { backgroundColor: theme.colors.bgAlt, paddingHorizontal: 8, paddingVertical: 2, borderRadius: theme.radius.full, marginLeft: 4 },
   countPillText: { fontSize: 11, fontWeight: "800", color: theme.colors.textMuted },

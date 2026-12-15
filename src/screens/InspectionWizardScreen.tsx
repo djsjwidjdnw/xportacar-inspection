@@ -30,6 +30,7 @@ import { base64ToBytes } from "../lib/bytes";
 import { DOCS_BUCKET, docUrlFor } from "../lib/vehicleDocs";
 import { StoredImage } from "../components/StoredImage";
 import { KeyboardAvoider, useKeyboardOpen } from "../components/KeyboardAwareScroll";
+import { errorText, userError } from "../lib/errorText";
 
 // Next on the keyboard: focus the first of these fields that is on screen
 // (some only exist in some states, e.g. the free-text "other" fields).
@@ -69,16 +70,57 @@ export interface AutosavePayload {
   transmission?: string; fuelType?: string; marketSpec?: string;
   // Per-panel paint-thickness readings (optional so older drafts still parse).
   paintReadings?: Record<string, { microns: string; photoUrl: string | null; notes: string }>;
-  // Uploaded media — remote URLs only (a photo still uploading when the app
-  // was killed has to be retaken). Optional so older drafts still parse.
+  // Uploaded media — remote URLs. Optional so older drafts still parse.
   photos?: Record<string, string>;
   otherPhotos?: string[];
   docs?: Record<string, string>;
   damages?: Record<string, { level: string; description: string; photoUrl?: string }>;
   paintThickness?: string;
+  // Captures that have not uploaded yet (taken offline, or the upload failed):
+  // local file URIs, kept so leaving the wizard or a killed app doesn't lose
+  // them; Submit uploads them (submit-time retry). Optional for older drafts.
+  pending?: {
+    photos?: Record<string, string>;
+    other?: string[];
+    docs?: Record<string, string>;
+    damages?: Record<string, string>;
+    paint?: Record<string, string>;
+    thickness?: string;
+  };
 }
 
 const isRemote = (u: string | null | undefined): u is string => !!u && /^https?:\/\//.test(u);
+const isLocalFile = (u: string | null | undefined): u is string => !!u && !isRemote(u);
+
+// A pending capture's file can be gone after a restart (the OS may clear the
+// cache): keep only files that can still be read (fetch reads file:// URIs).
+async function localFileAlive(uri: string): Promise<boolean> {
+  try {
+    const blob = await (await fetch(uri)).blob();
+    return blob.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+type PendingCaptures = {
+  photos: Record<string, string>; docs: Record<string, string>; damages: Record<string, string>;
+  paint: Record<string, string>; other: string[]; thickness: string | null;
+};
+
+/** The draft's pending (not yet uploaded) captures whose files still exist. */
+async function alivePending(p: AutosavePayload["pending"]): Promise<PendingCaptures> {
+  const keep = async (m?: Record<string, string>) => {
+    const entries = Object.entries(m ?? {}).filter(([, u]) => isLocalFile(u));
+    const alive = await Promise.all(entries.map(([, u]) => localFileAlive(u)));
+    return Object.fromEntries(entries.filter((_, i) => alive[i]));
+  };
+  const others = (p?.other ?? []).filter(isLocalFile);
+  const otherAlive = await Promise.all(others.map(localFileAlive));
+  const [photos, docs, damages, paint] = await Promise.all([keep(p?.photos), keep(p?.docs), keep(p?.damages), keep(p?.paint)]);
+  const thickness = isLocalFile(p?.thickness) && await localFileAlive(p.thickness) ? p.thickness : null;
+  return { photos, docs, damages, paint, other: others.filter((_, i) => otherAlive[i]), thickness };
+}
 
 // Remove stored files by their URLs (public vehicle-photos or private
 // vehicle-documents). Best effort: a failure only leaves an unused file.
@@ -538,9 +580,14 @@ export function InspectionWizardScreen({
   const replacedRef = useRef<Set<string>>(new Set());
 
   // ---- Load existing vehicle ----------------------------------------
+  // The draft restore below waits for this load: the draft holds the
+  // inspector's newer, unsaved values, so it is applied on top of the saved
+  // ones (it used to land first, and the saved row then overwrote mileage,
+  // colour, trim, market spec, price… of a resumed assigned inspection).
+  const vehicleLoadRef = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
     if (!incomingId) { setLoading(false); return; }
-    (async () => {
+    vehicleLoadRef.current = (async () => {
       const { data } = await supabase.from("vehicles").select("*").eq("id", incomingId).single();
       if (data) {
         const v = data as VehicleRow;
@@ -646,6 +693,9 @@ export function InspectionWizardScreen({
   // inspections). Existing vehicles also support drafts now so an
   // inspector mid-edit doesn't lose typed changes.
   const [restoredAt, setRestoredAt] = useState<number | null>(null);
+  // Autosave stays off until the stored draft has been read and applied, so the
+  // saved vehicle loading meanwhile can't overwrite the stored draft.
+  const draftReadyRef = useRef(false);
   useEffect(() => {
     (async () => {
       try {
@@ -659,6 +709,13 @@ export function InspectionWizardScreen({
           return;
         }
         if (!data.vin && !data.make && !data.model) return;
+        // Captures that had not uploaded yet (taken offline): back as pending, and
+        // Submit uploads them. They used to be dropped, although the offline
+        // message says the photo stays on the device. Checked before any state
+        // is set, so the whole draft lands in one render (and one autosave).
+        const pend = await alivePending(data.pending);
+        // Apply the draft after the saved vehicle has loaded (see above).
+        await vehicleLoadRef.current.catch(() => {});
         setVin(data.vin); setMake(data.make); setModel(data.model); setTrim(data.trim ?? ""); setYear(data.year);
         setMileage(data.mileage); setColor(data.color); setCity(data.city);
         setSellerName(data.sellerName); setSellerPhone(data.sellerPhone);
@@ -672,18 +729,31 @@ export function InspectionWizardScreen({
         setBodyTypeOther(!!data.bodyType && !isKnownBodyType(data.bodyType));
         setMakeOther(!!data.make && !isKnownMake(data.make));
         setModelOther(!!data.model && !isKnownModel(data.make, data.model));
-        if (data.paintReadings) setPaintReadings(data.paintReadings);
+        if (data.paintReadings) {
+          setPaintReadings(Object.fromEntries(Object.entries(data.paintReadings)
+            .map(([k, r]) => [k, isRemote(r.photoUrl) ? r : { ...r, photoUrl: pend.paint[k] ?? null }])));
+        }
         // Media the draft had already uploaded (thumbnails load from the stored
-        // URL; private document URLs are signed by StoredImage).
-        if (data.photos) setPhotos(Object.fromEntries(Object.entries(data.photos).filter(([, u]) => isRemote(u)).map(([k, u]) => [k, { local: u, remote: u }])));
-        if (data.otherPhotos) setOtherPhotos(data.otherPhotos.filter(isRemote).map((u) => ({ local: u, remote: u })));
-        if (data.docs) setDocs(Object.fromEntries(Object.entries(data.docs).filter(([, u]) => isRemote(u))));
+        // URL; private document URLs are signed by StoredImage), plus the pending ones.
+        const restoredPhotos: Record<string, CapturedPhoto> = {};
+        for (const [k, u] of Object.entries(pend.photos)) restoredPhotos[k] = { local: u, remote: null };
+        for (const [k, u] of Object.entries(data.photos ?? {})) if (isRemote(u)) restoredPhotos[k] = { local: u, remote: u };
+        if (Object.keys(restoredPhotos).length) setPhotos(restoredPhotos);
+        const restoredOther: CapturedPhoto[] = [
+          ...(data.otherPhotos ?? []).filter(isRemote).map((u) => ({ local: u, remote: u })),
+          ...pend.other.map((u) => ({ local: u, remote: null })),
+        ];
+        if (restoredOther.length) setOtherPhotos(restoredOther);
+        const restoredDocs: Record<string, string> = { ...pend.docs };
+        for (const [k, u] of Object.entries(data.docs ?? {})) if (isRemote(u)) restoredDocs[k] = u;
+        if (Object.keys(restoredDocs).length) setDocs(restoredDocs);
         if (data.damages) {
           setDamages(Object.fromEntries(Object.entries(data.damages)
             .filter(([, d]) => (DAMAGE_LEVELS as readonly string[]).includes(d.level))
-            .map(([k, d]) => [k, { level: d.level as DamageLevel, description: d.description ?? "", photoUrl: isRemote(d.photoUrl) ? d.photoUrl : undefined }])));
+            .map(([k, d]) => [k, { level: d.level as DamageLevel, description: d.description ?? "", photoUrl: isRemote(d.photoUrl) ? d.photoUrl : pend.damages[k] }])));
         }
         if (isRemote(data.paintThickness)) setPaintThickness({ local: data.paintThickness, remote: data.paintThickness });
+        else if (pend.thickness) setPaintThickness({ local: pend.thickness, remote: null });
         // Don't re-decode a VIN we already auto-saved past.
         if (data.vin) lastDecodedVinRef.current = data.vin.trim().toUpperCase();
         // Protect drafted values from a later VIN re-decode (fills blanks only).
@@ -694,7 +764,9 @@ export function InspectionWizardScreen({
         })) { if (val) edited.add(k); }
         setStep(data.step);
         setRestoredAt(data.ts);
-      } catch { /* corrupt payload — skip */ }
+      } catch { /* corrupt payload — skip */ } finally {
+        draftReadyRef.current = true;
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autosaveKey]);
@@ -704,6 +776,7 @@ export function InspectionWizardScreen({
   // and partial edits to existing vehicles.
   useEffect(() => {
     if (viewMode) return; // don't write while the wizard is read-only-view
+    if (!draftReadyRef.current) return; // the stored draft isn't applied yet
     const summary = year && make && model ? `${year} ${make} ${model}` : undefined;
     const payload: AutosavePayload = {
       v: 1, ts: Date.now(),
@@ -729,6 +802,17 @@ export function InspectionWizardScreen({
         ? Object.fromEntries(Object.entries(damages).map(([k, d]) => [k, { level: d.level, description: d.description, photoUrl: isRemote(d.photoUrl) ? d.photoUrl : undefined }]))
         : undefined,
       paintThickness: isRemote(paintThickness?.remote) ? paintThickness?.remote ?? undefined : undefined,
+      pending: {
+        photos: Object.fromEntries(Object.entries(photos)
+          .filter(([, ph]) => !isRemote(ph.remote) && isLocalFile(ph.local)).map(([k, ph]) => [k, ph.local])),
+        other: otherPhotos.filter((ph) => !isRemote(ph.remote) && isLocalFile(ph.local)).map((ph) => ph.local),
+        docs: Object.fromEntries(Object.entries(docs).filter(([, u]) => isLocalFile(u))),
+        damages: Object.fromEntries(Object.entries(damages)
+          .filter(([, d]) => isLocalFile(d.photoUrl)).map(([k, d]) => [k, d.photoUrl as string])),
+        paint: Object.fromEntries(Object.entries(paintReadings)
+          .filter(([, r]) => isLocalFile(r.photoUrl)).map(([k, r]) => [k, r.photoUrl as string])),
+        thickness: !isRemote(paintThickness?.remote) && isLocalFile(paintThickness?.local) ? paintThickness?.local : undefined,
+      },
     };
     void AsyncStorage.setItem(autosaveKey, JSON.stringify(payload)).catch(() => {});
   }, [
@@ -935,7 +1019,7 @@ export function InspectionWizardScreen({
     let contentType = "image/jpeg";
     if (Platform.OS === "web") {
       const blob = await (await fetch(asset.uri)).blob();
-      if (blob.size === 0) throw new Error(t("submit.uploadEmptyBody"));
+      if (blob.size === 0) throw userError(t("submit.uploadEmptyBody"));
       body = blob;
       contentType = blob.type || "image/jpeg";
     } else {
@@ -947,7 +1031,7 @@ export function InspectionWizardScreen({
           bytes = new Uint8Array(ab);
         } catch { /* leave null → guarded below */ }
       }
-      if (!bytes || bytes.byteLength === 0) throw new Error(t("submit.uploadEmptyBody"));
+      if (!bytes || bytes.byteLength === 0) throw userError(t("submit.uploadEmptyBody"));
       body = bytes;
     }
 
@@ -966,7 +1050,7 @@ export function InspectionWizardScreen({
     if (stored === 0) {
       await supabase.storage.from(bucket).remove([key]).catch(() => {});
       if (__DEV__) console.error(`[upload] 0-byte object stored for ${slotKey} — removed`);
-      throw new Error(t("submit.uploadEmptyBody"));
+      throw userError(t("submit.uploadEmptyBody"));
     }
 
     if (privateDoc) return docUrlFor(key);
@@ -1058,9 +1142,11 @@ export function InspectionWizardScreen({
         }));
       }
     } catch (e) {
-      const msg = (e as Error).message ?? "Unknown error";
-      if (__DEV__) console.warn(`[InspectionWizard] takePhoto: upload FAILED for ${slotKey}: ${msg}`);
-      notify(t("submit.uploadFailed"), t("submit.uploadFailedBody", { msg }));
+      if (__DEV__) console.warn(`[InspectionWizard] takePhoto: upload FAILED for ${slotKey}: ${(e as Error)?.message}`);
+      // Never the raw error (it showed fetch's English "Network request failed"
+      // in every language). Offline, the photo stays on the phone and Submit
+      // uploads it (submit-time retry).
+      notify(t("submit.uploadFailed"), errorText(e, t, "submit.uploadFailedBody", "submit.uploadOfflineBody"));
     } finally {
       setUploading(null);
     }
@@ -1390,9 +1476,9 @@ export function InspectionWizardScreen({
         : t("submit.okSaved"));
       navigation.goBack();
     } catch (e) {
-      const err = e as { message?: string; details?: string; hint?: string; code?: string };
-      if (__DEV__) console.error("[submit] FAILED:", JSON.stringify(err));
-      notify(t("submit.failed"), err?.message || err?.details || err?.hint || t("submit.failedBody"));
+      if (__DEV__) console.error("[submit] FAILED:", JSON.stringify(e));
+      // Translated text only, not the database's English error message.
+      notify(t("submit.failed"), errorText(e, t, "submit.failedBody"));
     } finally {
       setSubmitting(false);
     }
@@ -1403,7 +1489,7 @@ export function InspectionWizardScreen({
     const ok = await confirmAsync(
       t("wiz.discardQ"),
       t("wiz.discardBody"),
-      t("common.discard"), true,
+      t("common.discard"), t("common.cancel"), true,
     );
     if (!ok) return;
     await AsyncStorage.removeItem(autosaveKey).catch(() => {});
@@ -1501,7 +1587,7 @@ export function InspectionWizardScreen({
             <Pressable
               hitSlop={8}
               onPress={async () => {
-                const ok = await confirmAsync(t("wiz.discardDraftQ"), t("wiz.discardDraftBody"), t("common.discard"), true);
+                const ok = await confirmAsync(t("wiz.discardDraftQ"), t("wiz.discardDraftBody"), t("common.discard"), t("common.cancel"), true);
                 if (!ok) return;
                 void AsyncStorage.removeItem(autosaveKey);
                 setVin(""); setMake(""); setModel(""); setYear("");
@@ -2319,7 +2405,8 @@ function Stepper({ step, t, incomplete }: { step: number; t: TFunc; incomplete: 
                   <Text style={[styles.stepDotText, active && { color: theme.colors.white }, open && { color: theme.colors.warning }]}>{s.n}</Text>
                 )}
               </View>
-              <Text style={[styles.stepLabel, active && { color: theme.colors.brand, fontWeight: "800" }]}>{t(s.tkey)}</Text>
+              {/* One line, shrunk to fit: German "Überprüfung" broke mid-word on a 5.5" phone. */}
+            <Text style={[styles.stepLabel, active && { color: theme.colors.brand, fontWeight: "800" }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{t(s.tkey)}</Text>
             </View>
           );
         })}
